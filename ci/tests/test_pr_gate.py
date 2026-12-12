@@ -232,16 +232,22 @@ class TestPrGateCore(unittest.TestCase):
         self.assertFalse(pr_gate.is_live_only_test("tests/fm-project-mode.test.sh"))
 
     def test_plan_schema_and_flags_on_real_repo(self):
-        base_ref = next(
-            (
-                cand
-                for cand in ("origin/main", "main", "HEAD^1")
-                if pr_gate.run_git(REPO_ROOT, ["rev-parse", "--verify", f"{cand}^{{commit}}"])[0] == 0
-                and pr_gate.run_git(REPO_ROOT, ["merge-base", "--is-ancestor", cand, "HEAD"])[0] == 0
-            ),
-            None,
-        )
+        verifying_pr = pr_gate.is_pull_request_event() and bool(os.environ.get("FM_CI_EXPECTED_HEAD"))
+        if verifying_pr:
+            base_ref = os.environ["PR_BASE_SHA"]
+        else:
+            base_ref = next(
+                (
+                    cand
+                    for cand in ("origin/main", "main", "HEAD^1")
+                    if pr_gate.run_git(REPO_ROOT, ["rev-parse", "--verify", f"{cand}^{{commit}}"])[0] == 0
+                    and pr_gate.run_git(REPO_ROOT, ["merge-base", "--is-ancestor", cand, "HEAD"])[0] == 0
+                ),
+                None,
+            )
         plan = pr_gate.build_plan(REPO_ROOT, base_ref, include_worktree=False)
+        if verifying_pr:
+            self.assertEqual(plan["git"]["base_sha"], base_ref)
         self.assertEqual(plan["schema"], "fm-ci-plan.v1")
         for key in ("git", "changed_files", "shellcheck_targets", "flags", "changed_units", "linux_shards", "macos_shards", "required_lanes"):
             self.assertIn(key, plan)
