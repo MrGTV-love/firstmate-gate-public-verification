@@ -1,0 +1,37 @@
+# Firstmate session posture for omp (Oh My Pi), passed as `--config` on every
+# Firstmate-launched omp session (crewmate, scout, and secondmate alike) by
+# bin/fm-spawn.sh, whose header owns why the launch carries it. It is the omp
+# analogue of the Pi adapter's `--tui-mode regular` pin: a per-launch overlay,
+# never a write to the captain's own ~/.omp/agent/config.yml, which stays
+# exactly as the captain set it (model roles, theme, providers, compaction).
+# Each key below pins one setting whose captain-facing value would park an
+# unattended worker on an interactive prompt, change its pinned model under it,
+# or make its composer unreadable to bin/fm-composer-lib.sh. Verified against
+# omp 18.1.11's own settings schema (`omp config list`); the fallback keys against
+# omp 18.11.0 by tests/fm-omp-fallback-chain-live-e2e.test.sh.
+composer:
+  # Pins the bare `❯` (U+276F) row for predictable worker rendering.
+  # omp live-reloads this overlay, so removing the pin also changes sessions
+  # already running on this path; see the omp box-composer evidence in
+  # docs/verification/runtime-backends.md for the verified fallback behavior.
+  shape: borderless
+plan:
+  # `plan.defaultOnStartup: true` opens every session read-only; a worker that
+  # cannot edit files sits on its brief forever.
+  defaultOnStartup: false
+prewalk:
+  # Prewalk swaps the active model for the `smol` role after the first edit, so
+  # a worker pinned with --model would silently change model mid-task.
+  enabled: false
+retry:
+  # `confirm` pops a dialog when a usage window runs low; `auto` lets omp fall
+  # through the fallback chain without a keystroke.
+  usageReservePolicy: auto
+  # DeepSeek runs through dsh-tui, not an omp fallback. Replace the former
+  # global Sol-to-DeepSeek chain without changing the operator's global config.
+  # A worker's later per-task overlay admits only declared native destinations;
+  # cross-harness dsh destinations are handled by launch/recovery.
+  fallbackChains:
+    openai-codex/gpt-6.1-sol: []
+  # Keep omp's native return behavior for permitted non-DeepSeek chains.
+  fallbackRevertPolicy: cooldown-expiry

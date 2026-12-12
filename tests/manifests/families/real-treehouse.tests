@@ -1,0 +1,6 @@
+# Test scripts belonging to the real-treehouse family (one basename per line).
+# Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-control-relaunch-real-treehouse.test.sh
+fm-spawn-acquisition-real-treehouse.test.sh
+fm-spawn-real-treehouse.test.sh
+fm-teardown-pool-real-treehouse.test.sh

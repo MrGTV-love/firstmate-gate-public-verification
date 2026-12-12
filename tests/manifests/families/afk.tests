@@ -1,0 +1,10 @@
+# Test scripts belonging to the afk family (one basename per line).
+# Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-afk-contract.test.sh
+fm-afk-inject-e2e.test.sh
+fm-afk-return.test.sh
+fm-afk-session-markers.test.sh
+fm-host-mirror.test.sh
+fm-supervision-host-hook.test.sh
+fm-supervision-host-park.test.sh
+fm-supervision-host.test.sh

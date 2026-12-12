@@ -1,0 +1,4 @@
+# Test scripts belonging to the cmux family (one basename per line).
+# Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-backend-cmux-smoke.test.sh
+fm-backend-cmux.test.sh

@@ -1,0 +1,1364 @@
+{
+  "schema_version": 2,
+  "note": "Entries may only shrink. bin/fm-guard-lint.sh fails on a stale entry, so removing the last occurrence is how this file empties. Each S1 entry is a legacy refusal site, found by bin/fm-guard-sites.py, that maps to no registry entry yet; the id is the file plus a hash of the line text, so it survives line moves. Map a site with a sites marker on its guard entry, then delete its entry here. A site on a changed line must map: the allowlist never excuses a touched site.",
+  "allowed": [
+    {"id": "site:bin/fm-pr-merge.sh:2a230112fa", "rule": "S1", "text": "printf 'error: refusing to merge %s\\n' \"$URL\" >&2"},
+    {"id": "site:bin/fm-pr-merge.sh:2a230112fa~2", "rule": "S1", "text": "printf 'error: refusing to merge %s\\n' \"$URL\" >&2"},
+    {"id": "site:bin/fm-pr-merge.sh:2a230112fa~3", "rule": "S1", "text": "printf 'error: refusing to merge %s\\n' \"$URL\" >&2"},
+    {
+      "id": "site:.omp/extensions/fm-primary-omp-watch.ts:17b49ca501",
+      "rule": "S1",
+      "text": "`watcher: wake not delivered - omp refused ${restoreAttemptLimit} resubmissions of a restored wake; "
+    },
+    {
+      "id": "site:.omp/extensions/lib/fm-task-session.ts:1f1fcff6ae",
+      "rule": "S1",
+      "text": "if (value?.version !== 1 || typeof value.spawn_gen !== \"string\" || !Number.isSafeInteger(value.pid) "
+    },
+    {
+      "id": "site:.pi/extensions/fm-branch-supervision.ts:f8fe3baab0",
+      "rule": "S1",
+      "text": "content: [{ type: \"text\", text: \"acknowledgement refused: through must be a positive outcome sequenc"
+    },
+    {
+      "id": "site:.pi/extensions/fm-branch-supervision.ts:d691e7db7f",
+      "rule": "S1",
+      "text": "content: [{ type: \"text\", text: `acknowledgement refused: ${marked.detail}` }],"
+    },
+    {
+      "id": "site:.pi/extensions/lib/fm-branch-dispatch.ts:77f7e0e9bf",
+      "rule": "S1",
+      "text": "\"The record below is the captain's away words, verbatim, and the whole mandate: act on them by your "
+    },
+    {
+      "id": "site:.pi/extensions/lib/fm-branch-dispatch.ts:d3a24b2062",
+      "rule": "S1",
+      "text": "\"Credential entry, legal or financial acceptance, an attended prompt, any discard the captain did no"
+    },
+    {
+      "id": "site:bin/backends/cmux.sh:104cee862d",
+      "rule": "S1",
+      "text": "echo \"error: could not parse a cmux version from '$raw'; refusing to use an unverified cmux build\" >"
+    },
+    {
+      "id": "site:bin/backends/cmux.sh:db86f36d11",
+      "rule": "S1",
+      "text": "fm_backend_cmux_refuse_denied"
+    },
+    {
+      "id": "site:bin/backends/cmux.sh:757746c064",
+      "rule": "S1",
+      "text": "fm_backend_cmux_refuse_unauth"
+    },
+    {
+      "id": "site:bin/backends/cmux.sh:db86f36d11~2",
+      "rule": "S1",
+      "text": "fm_backend_cmux_refuse_denied"
+    },
+    {
+      "id": "site:bin/backends/cmux.sh:757746c064~2",
+      "rule": "S1",
+      "text": "fm_backend_cmux_refuse_unauth"
+    },
+    {
+      "id": "site:bin/backends/herdr-server-start.py:9738a99b58",
+      "rule": "S1",
+      "text": "action = \"Herdr session absence is unproven\" if mode == \"--prove-absent\" else \"refusing Herdr server"
+    },
+    {
+      "id": "site:bin/backends/herdr.sh:5f0b8c6834",
+      "rule": "S1",
+      "text": "echo \"error: could not read herdr client protocol from 'herdr status --json'; refusing to use an unv"
+    },
+    {
+      "id": "site:bin/backends/herdr.sh:9989f206ab",
+      "rule": "S1",
+      "text": "echo \"error: herdr server status for '$session' is unknown; refusing startup\" >&2"
+    },
+    {
+      "id": "site:bin/backends/herdr.sh:d2b6cedcb0",
+      "rule": "S1",
+      "text": "*) echo \"error: herdr server status for '$session' is unknown; refusing startup\" >&2; return 1 ;;"
+    },
+    {
+      "id": "site:bin/backends/herdr.sh:01f4756807",
+      "rule": "S1",
+      "text": "1) printf 'refused to start the herdr server for session %s to protect a live or unknown server' \"$2"
+    },
+    {
+      "id": "site:bin/backends/zellij.sh:f28b432744",
+      "rule": "S1",
+      "text": "echo \"error: could not parse a zellij version from '$raw'; refusing to use an unverified zellij buil"
+    },
+    {
+      "id": "site:bin/fm-afk-contract.sh:e63c903859",
+      "rule": "S1",
+      "text": "fm_afk_contract_log \"record $path carries version '${version:-none}', expected one of ${FM_AFK_CONTR"
+    },
+    {
+      "id": "site:bin/fm-afk-contract.sh:37a2123d26",
+      "rule": "S1",
+      "text": "fm_afk_contract_log \"away-posture record at $record is invalid; refusing to archive\""
+    },
+    {
+      "id": "site:bin/fm-afk-launch.sh:336095bade",
+      "rule": "S1",
+      "text": "fm_afk_launch_log \"daemon terminal record is malformed; refusing to act on it\""
+    },
+    {
+      "id": "site:bin/fm-afk-launch.sh:2c56c4f7fc",
+      "rule": "S1",
+      "text": "esac || { fm_afk_launch_log \"daemon terminal record is malformed; refusing to act on it\"; return 2; "
+    },
+    {
+      "id": "site:bin/fm-afk-launch.sh:5f5e2df25e",
+      "rule": "S1",
+      "text": "fm_afk_launch_log \"malformed daemon terminal record; refusing to stop away mode\""
+    },
+    {
+      "id": "site:bin/fm-agy-trust.sh:0d0fbcbecd",
+      "rule": "S1",
+      "text": "refuse() { echo \"error: refusing to pre-register agy trust: $1\" >&2; exit 1; }"
+    },
+    {
+      "id": "site:bin/fm-agy-trust.sh:ed735e59d7",
+      "rule": "S1",
+      "text": "[ -n \"${HOME:-}\" ] || refuse \"HOME is not set, so agy's settings store cannot be located\""
+    },
+    {
+      "id": "site:bin/fm-agy-trust.sh:83539c7332",
+      "rule": "S1",
+      "text": "[ -n \"$HOME_REAL\" ] || refuse \"HOME '$HOME' is not an accessible directory\""
+    },
+    {
+      "id": "site:bin/fm-agy-trust.sh:e3e5ad871e",
+      "rule": "S1",
+      "text": "command -v node >/dev/null 2>&1 || refuse \"node is required to record workspace trust and was not fo"
+    },
+    {
+      "id": "site:bin/fm-agy-trust.sh:a0a9c03280",
+      "rule": "S1",
+      "text": "[ -n \"$STORE_DIR_REAL\" ] || refuse \"agy settings directory '$STORE_DIR' does not exist and could not"
+    },
+    {
+      "id": "site:bin/fm-agy-trust.sh:499f20dd35",
+      "rule": "S1",
+      "text": "[ -w \"$STORE\" ] || refuse \"'$STORE' is not writable\""
+    },
+    {
+      "id": "site:bin/fm-agy-trust.sh:f85d43fd0d",
+      "rule": "S1",
+      "text": "refuse \"could not record trust for '$WT_LOGICAL' in '$STORE'\""
+    },
+    {
+      "id": "site:bin/fm-backend.sh:8f1cd3e4c1",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has no regular endpoint metadata at $meta; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:185ba2d97c",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task endpoint identity has an invalid task id; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:b2b6fb8fb8",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has a missing, empty, or ambiguous window endpoint; preserving task state.\" "
+    },
+    {
+      "id": "site:bin/fm-backend.sh:0c174361c4",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has a missing, empty, or ambiguous worktree identity; preserving task state."
+    },
+    {
+      "id": "site:bin/fm-backend.sh:bd9cfe804b",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has a missing, empty, or ambiguous project identity; preserving task state.\""
+    },
+    {
+      "id": "site:bin/fm-backend.sh:de82eb5e70",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has malformed endpoint metadata; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:817407511b",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has a missing, ambiguous, or unknown backend identity; preserving task state"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:341b927e0b",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has an empty endpoint task binding; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:b4003cbf12",
+      "rule": "S1",
+      "text": "echo \"REFUSED: task $id has an ambiguous endpoint task binding; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:8de6c9b69a",
+      "rule": "S1",
+      "text": "echo \"REFUSED: endpoint metadata belongs to task $binding, not $id; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:33f30c0248",
+      "rule": "S1",
+      "text": "echo \"REFUSED: tmux endpoint '$window' is malformed or does not belong to task $id; preserving task "
+    },
+    {
+      "id": "site:bin/fm-backend.sh:7a574af317",
+      "rule": "S1",
+      "text": "echo \"REFUSED: legacy Herdr endpoint metadata for task $id lacks an exact task binding; preserving t"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:000ed613a8",
+      "rule": "S1",
+      "text": "echo \"REFUSED: Herdr endpoint metadata for task $id is malformed or inconsistent; preserving task st"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:f6a32c5f52",
+      "rule": "S1",
+      "text": "echo \"REFUSED: legacy Zellij endpoint metadata for task $id lacks an exact task binding; preserving "
+    },
+    {
+      "id": "site:bin/fm-backend.sh:008f98dabf",
+      "rule": "S1",
+      "text": "echo \"REFUSED: Zellij endpoint metadata for task $id is malformed or inconsistent; preserving task s"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:059f65ac76",
+      "rule": "S1",
+      "text": "echo \"REFUSED: legacy Orca endpoint metadata for task $id lacks an exact task binding; preserving ta"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:3c0b9c7fd2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: missing terminal in $meta; cannot close Orca endpoint; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:b13c6d35e2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: missing orca_worktree_id in $meta; cannot remove Orca worktree; preserving task state"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:445f2c9986",
+      "rule": "S1",
+      "text": "echo \"REFUSED: Orca endpoint metadata for task $id is malformed or inconsistent; preserving task sta"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:13fb87c6d7",
+      "rule": "S1",
+      "text": "echo \"REFUSED: legacy cmux endpoint metadata for task $id lacks an exact task binding; preserving ta"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:d457447ee0",
+      "rule": "S1",
+      "text": "echo \"REFUSED: cmux endpoint metadata for task $id is malformed or inconsistent; preserving task sta"
+    },
+    {
+      "id": "site:bin/fm-backend.sh:5e1cd7aa4d",
+      "rule": "S1",
+      "text": "[ -n \"${1:-}\" ] || { echo \"error: refusing empty backend kill target\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:26e4ec13dc",
+      "rule": "S1",
+      "text": "[ \"${#in_flight[@]}\" -eq 0 ] || echo \"error: refusing to hand off in-flight backlog items: ${in_flig"
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:b825e086c6",
+      "rule": "S1",
+      "text": "[ \"${#done_items[@]}\" -eq 0 ] || echo \"error: refusing to hand off Done backlog items: ${done_items["
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:786fb799a7",
+      "rule": "S1",
+      "text": "[ \"${#not_queued[@]}\" -eq 0 ] || echo \"error: refusing to hand off non-Queued outbox or backlog item"
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:1e3a80b60f",
+      "rule": "S1",
+      "text": "printf 'error: refusing to hand off %s: non-2-space continuation line: %s\\n' \"$key\" \"$line\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:b7d7a7f648",
+      "rule": "S1",
+      "text": "echo \"error: refusing to hand off in-flight backlog items: ${IN_FLIGHT[*]}\" >&2"
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:94950b37ed",
+      "rule": "S1",
+      "text": "echo \"error: refusing to hand off Done (historical) backlog items: ${DONE[*]}; handoffs move in-scop"
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:9b21b77917",
+      "rule": "S1",
+      "text": "echo \"error: refusing to hand off non-queued backlog items: ${NOT_QUEUED[*]}; handoffs move in-scope"
+    },
+    {
+      "id": "site:bin/fm-backlog-handoff.sh:0044eb8a33",
+      "rule": "S1",
+      "text": "printf 'error: refusing to hand off %s: non-2-space continuation line: %s\\n' \\"
+    },
+    {
+      "id": "site:bin/fm-bearings-board.sh:c9b9aa8861",
+      "rule": "S1",
+      "text": "fail \"the board Lavish session is not live after reopening it (lavish-axi ${version:-version-unknown"
+    },
+    {
+      "id": "site:bin/fm-bearings-board.sh:2f42c73344",
+      "rule": "S1",
+      "text": "fail \"the board Lavish session is not listed open immediately before arming (lavish-axi ${version:-v"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:113dcedccd",
+      "rule": "S1",
+      "text": "echo \"error: refusing operation because the outcome cursor is unreadable\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:33f1f24c43",
+      "rule": "S1",
+      "text": "echo \"error: refusing operation because the outcome cursor is malformed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:6c7b4b792e",
+      "rule": "S1",
+      "text": "echo \"error: refusing operation because the outcome cursor is out of range\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:34e4f39efd",
+      "rule": "S1",
+      "text": "echo \"error: refusing operation because the processed marker is unreadable\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:1c7b2823a5",
+      "rule": "S1",
+      "text": "echo \"error: refusing operation because the processed marker is malformed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:0d470de6fe",
+      "rule": "S1",
+      "text": "echo \"error: refusing operation because the processed marker is out of range\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:22487d319a",
+      "rule": "S1",
+      "text": "echo \"error: refusing read because the outcome store is malformed or non-sequential\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:19f5b41c65",
+      "rule": "S1",
+      "text": "echo \"error: refusing read because the outcome cursor is ahead of the store\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:5c7b9a67ed",
+      "rule": "S1",
+      "text": "echo \"error: refusing cursor advancement because the processed marker is ahead of the read cursor\" >"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:22487d319a~2",
+      "rule": "S1",
+      "text": "echo \"error: refusing read because the outcome store is malformed or non-sequential\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:19f5b41c65~2",
+      "rule": "S1",
+      "text": "echo \"error: refusing read because the outcome cursor is ahead of the store\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:06d595ba5c",
+      "rule": "S1",
+      "text": "echo \"error: refusing read because the processed marker is ahead of the read cursor\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:8889e05562",
+      "rule": "S1",
+      "text": "echo \"error: refusing processed initialization because the outcome store is malformed or non-sequent"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:87752d0a2d",
+      "rule": "S1",
+      "text": "echo \"error: refusing processed initialization because the outcome cursor is ahead of the store\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:8e17a07217",
+      "rule": "S1",
+      "text": "echo \"error: refusing processed initialization because the processed marker is ahead of the read cur"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:700ca6a8a0",
+      "rule": "S1",
+      "text": "echo \"error: refusing append because the outcome store is malformed or non-sequential\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:351e04747a",
+      "rule": "S1",
+      "text": "echo \"error: refusing append because the outcome cursor is invalid or ahead of the store\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:367568e701",
+      "rule": "S1",
+      "text": "echo \"error: refusing cursor advancement because the outcome store is malformed or non-sequential\" >"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:7d42c32aed",
+      "rule": "S1",
+      "text": "echo \"error: refusing cursor advancement because the outcome cursor is ahead of the store\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:9af6bd828e",
+      "rule": "S1",
+      "text": "echo \"error: refusing cursor advancement beyond a valid stored outcome\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:bc109a53a1",
+      "rule": "S1",
+      "text": "echo \"error: refusing presentation because the outcome store is malformed or non-sequential\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:7626aa6b41",
+      "rule": "S1",
+      "text": "echo \"error: refusing presentation because the outcome cursor or processed marker is out of order\" >"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:22bea77004",
+      "rule": "S1",
+      "text": "echo \"error: refusing processed advancement because the outcome store is malformed or non-sequential"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:79b14c3ab1",
+      "rule": "S1",
+      "text": "echo \"error: refusing processed advancement because the outcome cursor is ahead of the store\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:075f5ebbbe",
+      "rule": "S1",
+      "text": "echo \"error: refusing processed advancement because the processed marker is ahead of the read cursor"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:22487d319a~3",
+      "rule": "S1",
+      "text": "echo \"error: refusing read because the outcome store is malformed or non-sequential\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:597df2af43",
+      "rule": "S1",
+      "text": "echo \"error: refusing lookup because the outcome store is malformed or non-sequential\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:25309e8959",
+      "rule": "S1",
+      "text": "echo \"error: refusing lookup because one or more requested outcome sequences are missing\" >&2"
+    },
+    {
+      "id": "site:bin/fm-branch-outcome.sh:eff295392f",
+      "rule": "S1",
+      "text": "echo \"error: refusing to seed the display tail copy because the outcome store is malformed or non-se"
+    },
+    {
+      "id": "site:bin/fm-captain-hold.sh:12f815a66e",
+      "rule": "S1",
+      "text": "printf 'skipped: %s (migrated-hold scan refused%s)\\n' \"$key\" \"${reason:+: $reason}\""
+    },
+    {
+      "id": "site:bin/fm-captain-hold.sh:e48553b295",
+      "rule": "S1",
+      "text": "*[!A-Za-z0-9._-]*) printf 'refused: %s (invalid task id)\\n' \"$id\"; skipped=$((skipped + 1)); continu"
+    },
+    {
+      "id": "site:bin/fm-captain-hold.sh:152d0779c9",
+      "rule": "S1",
+      "text": "|| { printf 'refused: %s (task id is too long)\\n' \"$id\"; skipped=$((skipped + 1)); continue; }"
+    },
+    {
+      "id": "site:bin/fm-captain-hold.sh:6afca01eef",
+      "rule": "S1",
+      "text": "printf 'refused: %s (absent)\\n' \"$id\""
+    },
+    {
+      "id": "site:bin/fm-captain-hold.sh:11db36ec92",
+      "rule": "S1",
+      "text": "printf 'refused: %s (already closed)\\n' \"$id\""
+    },
+    {
+      "id": "site:bin/fm-captain-hold.sh:675e960cb5",
+      "rule": "S1",
+      "text": "printf 'refused: %s (not held for the captain)\\n' \"$id\""
+    },
+    {
+      "id": "site:bin/fm-captain-hold.sh:673d9638d1",
+      "rule": "S1",
+      "text": "printf 'refused: %s (cannot record the reconcile request)\\n' \"$id\""
+    },
+    {
+      "id": "site:bin/fm-claude-stop-autoarm.sh:9016cec07f",
+      "rule": "S1",
+      "text": "autoarm_commit failed \"$FAILURE_NOTICE\" && exit 2"
+    },
+    {
+      "id": "site:bin/fm-claude-stop-autoarm.sh:58e9f4ff29",
+      "rule": "S1",
+      "text": "autoarm_commit failed-suppressed && exit 2"
+    },
+    {
+      "id": "site:bin/fm-claude-stop-autoarm.sh:f05ba9904f",
+      "rule": "S1",
+      "text": "exit 2"
+    },
+    {
+      "id": "site:bin/fm-claude-stop-autoarm.sh:f05ba9904f~2",
+      "rule": "S1",
+      "text": "exit 2"
+    },
+    {
+      "id": "site:bin/fm-claude-stop-autoarm.sh:f05ba9904f~3",
+      "rule": "S1",
+      "text": "exit 2"
+    },
+    {
+      "id": "site:bin/fm-claude-stop-autoarm.sh:f05ba9904f~4",
+      "rule": "S1",
+      "text": "exit 2"
+    },
+    {
+      "id": "site:bin/fm-claude-stop-autoarm.sh:f05ba9904f~5",
+      "rule": "S1",
+      "text": "exit 2"
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:89f1762704",
+      "rule": "S1",
+      "text": "refuse() { echo \"error: refusing to pre-register Claude trust: $1\" >&2; exit 1; }"
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:e21cdd31b1",
+      "rule": "S1",
+      "text": "[ -n \"$TARGET_REAL\" ] || refuse \"$SCOPE_NOUN '$TARGET_ARG' is not an accessible directory\""
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:32457142e8",
+      "rule": "S1",
+      "text": "[ -n \"$PROJ_REAL\" ] || refuse \"project '$PROJ_ARG' is not an accessible directory\""
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:16a1a584fb",
+      "rule": "S1",
+      "text": "[ -n \"$CONFIG_DIR\" ] || refuse \"neither CLAUDE_CONFIG_DIR nor HOME is set, so the store cannot be lo"
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:3514d436d4",
+      "rule": "S1",
+      "text": "*) refuse \"CLAUDE_CONFIG_DIR '$CLAUDE_CONFIG_DIR' is a relative path, so the store the worker reads "
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:078130bb87",
+      "rule": "S1",
+      "text": "[ -n \"$CONFIG_DIR_REAL\" ] || refuse \"Claude config directory '$CONFIG_DIR' does not exist and could "
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:e3e5ad871e",
+      "rule": "S1",
+      "text": "command -v node >/dev/null 2>&1 || refuse \"node is required to record workspace trust and was not fo"
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:499f20dd35",
+      "rule": "S1",
+      "text": "[ -w \"$STORE\" ] || refuse \"'$STORE' is not writable\""
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:cd9ce572ac",
+      "rule": "S1",
+      "text": "refuse \"could not record trust for '$TARGET_REAL' and project '$PROJ_CANON' in '$STORE'\""
+    },
+    {
+      "id": "site:bin/fm-claude-trust.sh:25352c9f56",
+      "rule": "S1",
+      "text": "refuse \"could not record trust for '$TARGET_REAL' in '$STORE'\""
+    },
+    {
+      "id": "site:bin/fm-composer-lib.sh:171c91d6a5",
+      "rule": "S1",
+      "text": "echo 'error: dsh-tui screen: could not parse the composer frame or its input content; refusing launc"
+    },
+    {
+      "id": "site:bin/fm-control.sh:8e803b584b",
+      "rule": "S1",
+      "text": "echo \"error: relaunch of $ID was refused before its agent was touched; nothing changed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-control.sh:40e1be5da9",
+      "rule": "S1",
+      "text": "|| die \"task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing "
+    },
+    {
+      "id": "site:bin/fm-copy-sweep.sh:f9f22a7d61",
+      "rule": "S1",
+      "text": "refusal=$(printf '%s\\n' \"$err\" | sed -n '/^REFUSED:/,$p')"
+    },
+    {
+      "id": "site:bin/fm-copy-sweep.sh:f7031d0539",
+      "rule": "S1",
+      "text": "REMOVAL_REPORT=\"${REMOVAL_REPORT}FAILED\"$'\\t'\"$copy\"$'\\t'\"git worktree remove refused and the copy w"
+    },
+    {
+      "id": "site:bin/fm-duration.py:66aff1ff07",
+      "rule": "S1",
+      "text": "if not REFUSED:"
+    },
+    {
+      "id": "site:bin/fm-duration.py:efa40fa5b6",
+      "rule": "S1",
+      "text": "scalar('ledger', f'refused, nothing recorded: {reason}', sys.stderr)"
+    },
+    {
+      "id": "site:bin/fm-duration.py:c185ddd360",
+      "rule": "S1",
+      "text": "return refuse(str(error))"
+    },
+    {
+      "id": "site:bin/fm-ensure-agents-md.sh:855723e5f8",
+      "rule": "S1",
+      "text": "echo \"error: internal: refuse to overwrite existing CLAUDE.md\" >&2"
+    },
+    {
+      "id": "site:bin/fm-harness.sh:e5a5b8a959",
+      "rule": "S1",
+      "text": "echo \"error: FM_SUPERVISION_PRIMARY_HARNESS='$pin' names no known harness; refusing to resolve the s"
+    },
+    {
+      "id": "site:bin/fm-herdr-lab.sh:fb5aecd570",
+      "rule": "S1",
+      "text": "'') fm_herdr_lab_error \"refusing an empty session name\" ;;"
+    },
+    {
+      "id": "site:bin/fm-home-seed.sh:1de9e6270f",
+      "rule": "S1",
+      "text": "refuse_projectful_projectless_charter \"$id\" \"$SEED_PARENT_BRIEF\" || return 1"
+    },
+    {
+      "id": "site:bin/fm-inbox.sh:61b4f895a8",
+      "rule": "S1",
+      "text": "[ -n \"${body//[[:space:]]/}\" ] || die \"refusing to queue an empty note\""
+    },
+    {
+      "id": "site:bin/fm-inbox.sh:d16dc945f6",
+      "rule": "S1",
+      "text": "[ -n \"${body//[[:space:]]/}\" ] || die \"refusing to record an empty reply\""
+    },
+    {
+      "id": "site:bin/fm-kimi-turnend-hook.sh:c1f2415d92",
+      "rule": "S1",
+      "text": "printf 'fm-kimi-turnend-hook: refused: HOME is unset.\\n' >&2"
+    },
+    {
+      "id": "site:bin/fm-kimi-turnend-hook.sh:a6522c8401",
+      "rule": "S1",
+      "text": "printf 'fm-kimi-turnend-hook: refused: python3 with tomllib is required to validate config.toml.\\n' "
+    },
+    {
+      "id": "site:bin/fm-kimi-turnend-hook.sh:6f687b91be",
+      "rule": "S1",
+      "text": "printf 'fm-kimi-turnend-hook: refused: jq is required by the installed Kimi turn-end hook.\\n' >&2"
+    },
+    {
+      "id": "site:bin/fm-kimi-turnend-hook.sh:c356ccd3d9",
+      "rule": "S1",
+      "text": "\"fm-kimi-turnend-hook: refused: python3 with tomllib is required to validate config.toml.\","
+    },
+    {
+      "id": "site:bin/fm-kimi-turnend-hook.sh:fe3eeb5c8e",
+      "rule": "S1",
+      "text": "refuse(f\"filesystem operation failed: {error}.\")"
+    },
+    {
+      "id": "site:bin/fm-lab-home.sh:ed03185a5d",
+      "rule": "S1",
+      "text": "fm_lab_home_error \"refusing '$dir': exists and is not a directory\""
+    },
+    {
+      "id": "site:bin/fm-live-lab.sh:9fac1ea9c4",
+      "rule": "S1",
+      "text": "echo \"fail probe: no LABREADY-$NONCE reply in window main (model refused, turn still running, or a d"
+    },
+    {
+      "id": "site:bin/fm-merge-local.sh:9c04c45fba",
+      "rule": "S1",
+      "text": "echo \"error: local merge refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-merge-local.sh:9c04c45fba~2",
+      "rule": "S1",
+      "text": "echo \"error: local merge refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-merge-local.sh:58ca1af84d",
+      "rule": "S1",
+      "text": "echo \"error: $PROJ has a dirty working tree; refusing to merge into it\" >&2"
+    },
+    {
+      "id": "site:bin/fm-merge-prune.sh:ce0d41c495",
+      "rule": "S1",
+      "text": "\"REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.\") seen=1 ;;"
+    },
+    {
+      "id": "site:bin/fm-merge-prune.sh:b8aff6ccf8",
+      "rule": "S1",
+      "text": "\"REFUSED: Vernant's closeout driver did not release foreign copy \"*\" (exit \"*\"): \"*\"exact tree not c"
+    },
+    {
+      "id": "site:bin/fm-merge-prune.sh:e5cffa9ce6",
+      "rule": "S1",
+      "text": "\"REFUSED: Vernant's closeout driver did not release own nested copy \"*\" (exit \"*\"): \"*\"exact tree no"
+    },
+    {
+      "id": "site:bin/fm-merge-prune.sh:5ba56ff120",
+      "rule": "S1",
+      "text": "retain \"-\" \"teardown refused and the task record names no pool copy\""
+    },
+    {
+      "id": "site:bin/fm-merge-prune.sh:6b39a41600",
+      "rule": "S1",
+      "text": "retain \"$real\" \"treehouse destroy refused or failed: $(clean_detail \"$out\")\""
+    },
+    {
+      "id": "site:bin/fm-merge-prune.sh:6b39a41600~2",
+      "rule": "S1",
+      "text": "retain \"$real\" \"treehouse destroy refused or failed: $(clean_detail \"$out\")\""
+    },
+    {
+      "id": "site:bin/fm-model-index.sh:c44265b515",
+      "rule": "S1",
+      "text": "[ \"$#\" != 2 ] || refuse_retired \"$1\" \"$2\" 'selected'"
+    },
+    {
+      "id": "site:bin/fm-model-index.sh:6f6b277961",
+      "rule": "S1",
+      "text": "refuse_retired \"$harness\" \"$model\" \"in role '$role'\""
+    },
+    {
+      "id": "site:bin/fm-pr-merge.sh:8e3a5c1ed9",
+      "rule": "S1",
+      "text": "echo \"error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-pr-merge.sh:8e3a5c1ed9~2",
+      "rule": "S1",
+      "text": "echo \"error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-pr-merge.sh:e132310448",
+      "rule": "S1",
+      "text": "echo \"error: refusing to merge $URL: the repository's default merge style could not be read; name on"
+    },
+    {
+      "id": "site:bin/fm-pr-ready-reconcile.sh:2d08588ebc",
+      "rule": "S1",
+      "text": "printf 'pr-ready: %s: registration refused: %s\\n' \"$id\" \"${output//$'\\n'/; }\""
+    },
+    {
+      "id": "site:bin/fm-pr-ready-reconcile.sh:3d1f447af7",
+      "rule": "S1",
+      "text": "\"check: pr-ready $id: registration of $url refused: ${output//$'\\n'/; }\"; then"
+    },
+    {
+      "id": "site:bin/fm-proc-budget.sh:15fbad8b5a",
+      "rule": "S1",
+      "text": "fm_proc_budget_error \"this host refused a process limit of $limit (count $count + $extra)\""
+    },
+    {
+      "id": "site:bin/fm-procevent-lavish.sh:8cc71a62be",
+      "rule": "S1",
+      "text": "reason=\"retire refused: ${out%%$'\\n'*}\""
+    },
+    {
+      "id": "site:bin/fm-procevent-remote-reply.sh:9d1ddbb2f6",
+      "rule": "S1",
+      "text": "die \"remote reply retirement refused with $RETIREMENT_PENDING unhandled captured result(s)\""
+    },
+    {
+      "id": "site:bin/fm-procevent-remote-reply.sh:9d1ddbb2f6~2",
+      "rule": "S1",
+      "text": "die \"remote reply retirement refused with $RETIREMENT_PENDING unhandled captured result(s)\""
+    },
+    {
+      "id": "site:bin/fm-procevent-when.sh:daf5c5d00b",
+      "rule": "S1",
+      "text": "emit_doc \"$sid\" rejected \"refused without executing anything: $SPEC_ERROR\" 0 '' ''"
+    },
+    {
+      "id": "site:bin/fm-procevent-when.sh:c75988ee42",
+      "rule": "S1",
+      "text": "emit_doc \"$sid\" rejected \"refused without executing anything: cannot lock the watch source\" \"$polls\""
+    },
+    {
+      "id": "site:bin/fm-procevent-when.sh:75618e9b18",
+      "rule": "S1",
+      "text": "emit_doc \"$sid\" rejected \"refused without executing anything: $SPEC_ERROR\" \"$polls\" '' ''"
+    },
+    {
+      "id": "site:bin/fm-project-mode.sh:d25f70d7b3",
+      "rule": "S1",
+      "text": "echo \"refused: empty forge binding \\\"forge=\\\" registered for $NAME in $REG; the accepted values are "
+    },
+    {
+      "id": "site:bin/fm-project-mode.sh:15ed9d8248",
+      "rule": "S1",
+      "text": "echo \"refused: unknown forge \\\"${forge#forge=}\\\" registered for $NAME in $REG; the accepted values a"
+    },
+    {
+      "id": "site:bin/fm-public-followup.sh:07a03dd01e",
+      "rule": "S1",
+      "text": "printf 'unreached %s: the work home %s refused the collection (exit %s), so its terminal result stay"
+    },
+    {
+      "id": "site:bin/fm-public-followup.sh:f86564dd76",
+      "rule": "S1",
+      "text": "|| die \"tasks-axi refused to begin delivery for '$id'\" 1"
+    },
+    {
+      "id": "site:bin/fm-public-followup.sh:d8e5811e85",
+      "rule": "S1",
+      "text": "|| die \"tasks-axi refused the receipt for '$id' attempt $attempt; the recorded attempt must match ex"
+    },
+    {
+      "id": "site:bin/fm-public-followup.sh:1113b446c6",
+      "rule": "S1",
+      "text": "|| die \"tasks-axi refused to add '$new_id' on the retained thread binding\" 1"
+    },
+    {
+      "id": "site:bin/fm-public-followup.sh:b834ff2f87",
+      "rule": "S1",
+      "text": "|| die \"tasks-axi refused to bind '$new_id' to $work_home/$work_id; retry this same rechain command\""
+    },
+    {
+      "id": "site:bin/fm-raw-launch.py:69b744005e",
+      "rule": "S1",
+      "text": "refuse(\"invalid session id\")"
+    },
+    {
+      "id": "site:bin/fm-refuse-lib.sh:5894f9ecb8",
+      "rule": "S1",
+      "text": "printf 'REFUSED: guard=%s rule=%s missing=%s\\n' \"$(fm_refuse_text \"$1\")\" \"$(fm_refuse_text \"$2\")\" \"$"
+    },
+    {
+      "id": "site:bin/fm-remote-doctor.sh:52d7665cad",
+      "rule": "S1",
+      "text": "fix_report \"$report\" failed \"launchctl bootstrap gui/$UID_NUM refused: ${out:-no diagnostic}\""
+    },
+    {
+      "id": "site:bin/fm-remote-doctor.sh:8f2b9cae29",
+      "rule": "S1",
+      "text": "fix_report \"$report\" failed \"launchctl kickstart gui/$UID_NUM/$LAUNCH_AGENT_LABEL refused: ${out:-no"
+    },
+    {
+      "id": "site:bin/fm-remote-herdr-guard.sh:d1189be321",
+      "rule": "S1",
+      "text": "*) log \"the start lock refused to start session $SESSION; re-checking\" ;;"
+    },
+    {
+      "id": "site:bin/fm-remote-job-lib.sh:7b1b028807",
+      "rule": "S1",
+      "text": "FM_REMOTE_JOB_ERROR=\"launchctl bootstrap gui/$uid refused: ${out:-no diagnostic}\""
+    },
+    {
+      "id": "site:bin/fm-remote-job-lib.sh:b753b15d20",
+      "rule": "S1",
+      "text": "FM_REMOTE_JOB_ERROR=\"launchctl kickstart gui/$uid/$FM_REMOTE_JOB_LABEL refused: ${out:-no diagnostic"
+    },
+    {
+      "id": "site:bin/fm-remote-secondmate-control.sh:1ee6ffdce0",
+      "rule": "S1",
+      "text": "REMOTE_ENDPOINT_ERROR=\"remote secondmate $id endpoint metadata is invalid; refusing access until it "
+    },
+    {
+      "id": "site:bin/fm-remote-secondmate-control.sh:ced9bf7d57",
+      "rule": "S1",
+      "text": "REMOTE_ENDPOINT_ERROR=\"remote secondmate $id endpoint is recorded on backend '$REMOTE_ENDPOINT_BACKE"
+    },
+    {
+      "id": "site:bin/fm-remote-secondmate-control.sh:943110d86d",
+      "rule": "S1",
+      "text": "REMOTE_ENDPOINT_ERROR=\"remote secondmate $id endpoint is recorded in Herdr session '${herdr_session:"
+    },
+    {
+      "id": "site:bin/fm-remote-secondmate-control.sh:ef997113df",
+      "rule": "S1",
+      "text": "REMOTE_ENDPOINT_ERROR=\"remote secondmate $id endpoint target '$REMOTE_ENDPOINT_TARGET' is outside He"
+    },
+    {
+      "id": "site:bin/fm-remote-secondmate-relaunch.sh:012694b791",
+      "rule": "S1",
+      "text": "printf 'error: remote inheritance refused; the running secondmate was not relaunched\\n' >&2"
+    },
+    {
+      "id": "site:bin/fm-send.sh:37fb341054",
+      "rule": "S1",
+      "text": "echo \"error: explicitly requested pending-reply correlation '${existing_corr:-empty}' is not reusabl"
+    },
+    {
+      "id": "site:bin/fm-send.sh:12aaa99afe",
+      "rule": "S1",
+      "text": "echo \"error: pending-reply delivery for $TARGET_TASK_ID is unresolved; refusing to resend correlatio"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:ce9df83989",
+      "rule": "S1",
+      "text": "echo \"error: spawn refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:ce9df83989~2",
+      "rule": "S1",
+      "text": "echo \"error: spawn refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:fb8517a25f",
+      "rule": "S1",
+      "text": "echo \"error: remote secondmate $id host $host is not ready for a remote second mate; launch refused\""
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:9ccc183846",
+      "rule": "S1",
+      "text": "echo \"error: remote secondmate $id inheritance completion is unknown; launch refused and route prese"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:5244c773a3",
+      "rule": "S1",
+      "text": "echo \"error: remote secondmate $id inheritance failed; launch refused\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:ce9df83989~3",
+      "rule": "S1",
+      "text": "echo \"error: spawn refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:f1d8a7c0fa",
+      "rule": "S1",
+      "text": "echo \"error: spawn refused: state directory does not exist at $STATE\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:ce9df83989~4",
+      "rule": "S1",
+      "text": "echo \"error: spawn refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:ffee538574",
+      "rule": "S1",
+      "text": "echo \"error: configured backend '$BACKEND' is not herdr; refusing to replace task $ID's proven-gone "
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:a542e796c3",
+      "rule": "S1",
+      "text": "echo \"error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch wi"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:3943dcb6df",
+      "rule": "S1",
+      "text": "echo \"error: task $ID has no recorded project; refusing to relaunch\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:9e1ac44574",
+      "rule": "S1",
+      "text": "echo \"error: refusing Kimi spawn because backend '$BACKEND' has no verified viewport-bounded capture"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:5f8772984f",
+      "rule": "S1",
+      "text": "echo \"error: refusing Kimi spawn because the global turn-end hook could not be installed safely\" >&2"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:6cef05ee5c",
+      "rule": "S1",
+      "text": "echo \"error: could not pre-register Claude workspace trust for $WT; refusing to launch a claude work"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:0f1fbfffd3",
+      "rule": "S1",
+      "text": "echo \"error: could not retire $RELAUNCH_PRIOR_HARNESS wiring for task $ID; refusing to arm the repla"
+    },
+    {
+      "id": "site:bin/fm-spawn.sh:e68acb3507",
+      "rule": "S1",
+      "text": "echo \"error: trace-context input could not be cleared for $W; refusing to append the launch command\""
+    },
+    {
+      "id": "site:bin/fm-task-copy-lib.sh:5d02771829",
+      "rule": "S1",
+      "text": "echo \"REFUSED: $FM_LOCAL_FIRSTMATE_ERROR; nothing was changed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:1e2a47c1d3",
+      "rule": "S1",
+      "text": "fm_refuse \"$TEARDOWN_FRICTION_GUARD\" \"$1\" \"$missing\" \"$kind\" \"$exit_text\" nested-copy \"$3\" \"$ID\""
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:5074906223",
+      "rule": "S1",
+      "text": "teardown_refuse_copy \"$TEARDOWN_FOREIGN_RULE\" \"foreign copy ${TEARDOWN_DEF_COPY[$i]} stays in pool s"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:5a655a9584",
+      "rule": "S1",
+      "text": "teardown_refuse_copy inspection-unavailable \"the Git directory of task $ID's nested copy $own cannot"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:42746bca7f",
+      "rule": "S1",
+      "text": "teardown_refuse_copy registered-copy-proven \"pool slot ${TEARDOWN_RETURN_SLOT:-$own} would lose Git "
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:be42b3bd4e",
+      "rule": "S1",
+      "text": "teardown_refuse_copy inspection-unavailable \"task $ID's nested copy $own could not be scanned for ot"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:3cb7f37ffb",
+      "rule": "S1",
+      "text": "teardown_refuse_copy creation-lock-owner \"foreign copy $copy is locked by something other than Verna"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:89763f926b",
+      "rule": "S1",
+      "text": "teardown_refuse_copy nonforced-removal \"git worktree remove would not remove foreign copy $copy with"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:8b0585b29e",
+      "rule": "S1",
+      "text": "teardown_refuse_copy inspection-unavailable \"git worktree remove failed for foreign copy $copy (exit"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:9a39a0fc64",
+      "rule": "S1",
+      "text": "echo \"REFUSED: the lock state of foreign copy $(fm_refuse_text \"$copy\") cannot be read; it was not r"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:6c57de2c09",
+      "rule": "S1",
+      "text": "teardown_refuse_copy \"${TEARDOWN_FOREIGN_RULE:-creation-lock-owner}\" \"own nested copy $copy stays in"
+    },
+    {
+      "id": "site:bin/fm-teardown-nested-lib.sh:b25316f0e7",
+      "rule": "S1",
+      "text": "echo \"REFUSED: own nested copy $(fm_refuse_text \"$copy\") is not locked by Vernant's creation lock an"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:5fc370d2c3",
+      "rule": "S1",
+      "text": "echo \"error: teardown refused: required source $(basename \"$1\") is missing or unreadable; nothing wa"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:3e3de8ce5b",
+      "rule": "S1",
+      "text": "echo \"error: teardown refused: required $backend source is missing or unreadable for $task_id; nothi"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:2141e696a9",
+      "rule": "S1",
+      "text": "echo \"error: teardown refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:fc52576664",
+      "rule": "S1",
+      "text": "echo \"REFUSED: pool slot $slot was not proved durably leased after reservation; retaining its task r"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:2141e696a9~2",
+      "rule": "S1",
+      "text": "echo \"error: teardown refused: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:a8bd44545f",
+      "rule": "S1",
+      "text": "echo \"error: teardown refused after locking: $FM_BACKLOG_TRANSITION_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:1a8c738378",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake state for secondmate $ID is unsafe\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:c7d2b25e5b",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake state for secondmate $ID is invalid\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:c7d2b25e5b~2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake state for secondmate $ID is invalid\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:c7d2b25e5b~3",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake state for secondmate $ID is invalid\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:e7ef3c0dbf",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake correlation for secondmate $ID is unsafe or belongs to another task\" >&"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:7a18d8a2a9",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake delivery state for secondmate $ID is unsafe\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:cb7891cdb4",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake retirement state for secondmate $ID is unsafe\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:1dcf0104f6",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake retirement state for secondmate $ID is incomplete\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:cb7891cdb4~2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake retirement state for secondmate $ID is unsafe\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:fd39f0b70c",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake retirement correlation for secondmate $ID is invalid\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:cb7891cdb4~3",
+      "rule": "S1",
+      "text": "echo \"REFUSED: receiver wake retirement state for secondmate $ID is unsafe\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:9412f7c4cb",
+      "rule": "S1",
+      "text": "|| { echo \"REFUSED: pending-replies recovery directory is unsafe\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:1972cd4a48",
+      "rule": "S1",
+      "text": "echo \"REFUSED: pending-replies recovery directory changed during retirement\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:19d44cdd61",
+      "rule": "S1",
+      "text": "|| { echo \"REFUSED: pending-replies contains an unsafe recovery entry\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:19d44cdd61~2",
+      "rule": "S1",
+      "text": "|| { echo \"REFUSED: pending-replies contains an unsafe recovery entry\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:19d44cdd61~3",
+      "rule": "S1",
+      "text": "|| { echo \"REFUSED: pending-replies contains an unsafe recovery entry\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:19d44cdd61~4",
+      "rule": "S1",
+      "text": "|| { echo \"REFUSED: pending-replies contains an unsafe recovery entry\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:1972cd4a48~2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: pending-replies recovery directory changed during retirement\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:3008e7eb4f",
+      "rule": "S1",
+      "text": "|| { echo \"REFUSED: remote handoff recovery directory is unsafe\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:02e77a11c6",
+      "rule": "S1",
+      "text": "echo \"REFUSED: remote handoff recovery directory changed during retirement\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:02e77a11c6~2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: remote handoff recovery directory changed during retirement\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:3b552002b1",
+      "rule": "S1",
+      "text": "|| { echo \"REFUSED: remote backlog outbox is unsafe\" >&2; return 1; }"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:fb66c81728",
+      "rule": "S1",
+      "text": "echo \"REFUSED: remote backlog outbox changed during retirement\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:fb66c81728~2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: remote backlog outbox changed during retirement\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:f19784236d",
+      "rule": "S1",
+      "text": "echo \"REFUSED: unsafe task PR-check artifact; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:93ee58de3a",
+      "rule": "S1",
+      "text": "echo \"REFUSED: invalid PR-poll retirement receipt; preserving task state.\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:5d02771829",
+      "rule": "S1",
+      "text": "echo \"REFUSED: $FM_LOCAL_FIRSTMATE_ERROR; nothing was changed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:5d02771829~2",
+      "rule": "S1",
+      "text": "echo \"REFUSED: $FM_LOCAL_FIRSTMATE_ERROR; nothing was changed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:f1e2f3d9b7",
+      "rule": "S1",
+      "text": "echo \"REFUSED: $skipped; nothing was changed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:5d02771829~3",
+      "rule": "S1",
+      "text": "echo \"REFUSED: $FM_LOCAL_FIRSTMATE_ERROR; nothing was changed\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:2a76b8cb2e",
+      "rule": "S1",
+      "text": "echo \"REFUSED: $SECONDMATE_REGISTRY_ERROR\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:c0e683b38a",
+      "rule": "S1",
+      "text": "echo \"REFUSED: malformed secondmate registry entry: $line\" >&2"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:f64aef1143",
+      "rule": "S1",
+      "text": "*) echo \"REFUSED: $SECONDMATE_REGISTRY_ERROR\" >&2 ;;"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:8269c9aca7",
+      "rule": "S1",
+      "text": "echo \"REFUSED: secondmate home $home has a symbolic-link state path at $sub_state; forced teardown c"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:ed8420859a",
+      "rule": "S1",
+      "text": "echo \"REFUSED: secondmate home $home has a non-directory state path at $sub_state; forced teardown c"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:cf5d7faa28",
+      "rule": "S1",
+      "text": "echo \"REFUSED: secondmate home $home state directory could not be established at $sub_state; forced "
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:8002799a39",
+      "rule": "S1",
+      "text": "echo \"REFUSED: secondmate home $home state path is not a safe directory at $sub_state; forced teardo"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:e547ff37d1",
+      "rule": "S1",
+      "text": "echo \"REFUSED: secondmate home $home has an invalid task-set lock path; forced teardown changed noth"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:b4a72f8307",
+      "rule": "S1",
+      "text": "echo \"REFUSED: descendant task $task_id has an invalid metadata lock path; forced teardown changed n"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:1c2bf84104",
+      "rule": "S1",
+      "text": "echo \"REFUSED: child $child_id pool slot is no longer durably reserved; retaining its task record an"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:d7b82ee42a",
+      "rule": "S1",
+      "text": "echo \"REFUSED: child $child_id pool slot is durably leased and its return failed; retaining the slot"
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:6ce1988f76",
+      "rule": "S1",
+      "text": "echo \"REFUSED: child $child_id pool slot is durably leased and treehouse is not installed to return "
+    },
+    {
+      "id": "site:bin/fm-teardown.sh:8cfc248b34",
+      "rule": "S1",
+      "text": "[ -z \"$TEARDOWN_HELD_SLOT\" ] || echo \"REFUSED: pool slot $TEARDOWN_RESERVED_SLOT could not be durabl"
+    },
+    {
+      "id": "site:bin/fm-test-isolation-proof.sh:bcbb439d55",
+      "rule": "S1",
+      "text": "[ \"${#CANDIDATES[@]}\" -gt 0 ] || die \"candidate set is empty; refusing isolation proof\""
+    },
+    {
+      "id": "site:bin/fm-voice-client.py:7df92e99a6",
+      "rule": "S1",
+      "text": "\"runs; open-mic is accepted and refuses until \""
+    },
+    {
+      "id": "site:bin/fm-voice-relay.py:a93c64394b",
+      "rule": "S1",
+      "text": "log(verbose, \"the profile refused, so falling back to the credentials \""
+    },
+    {
+      "id": "site:bin/fm-wake-drain.sh:d79d498e28",
+      "rule": "S1",
+      "text": "printf 'BRANCH OUTCOMES: the store could not record this presentation, so these outcomes are present"
+    },
+    {
+      "id": "site:bin/fm-watch.sh:a96c5b803c",
+      "rule": "S1",
+      "text": "triage_log \"refused a malformed wait record for $label: $win\""
+    },
+    {
+      "id": "site:bin/fm_model_picker/shadow.py:780e21e5cd",
+      "rule": "S1",
+      "text": "return None, (\"projection identity refused: %s is %r, table asserts %r\""
+    },
+    {
+      "id": "site:bin/fm_model_picker/shadow.py:b5811691db",
+      "rule": "S1",
+      "text": "% (route, entry.get(\"family\"), entry.get(\"currency\"), \"-\", \"REFUSED: %s\" % why))"
+    },
+    {
+      "id": "site:bin/fm_model_picker/shadow.py:e83548dfa0",
+      "rule": "S1",
+      "text": "\"yes\" if projection is not None else \"REFUSED: %s\" % why))"
+    },
+    {
+      "id": "site:bin/fm_open_loops.py:f0ce3a9f85",
+      "rule": "S1",
+      "text": "print(\"error: overdue rows have no action recorded since presentation; acknowledgement refused\")"
+    },
+    {
+      "id": "site:bin/fm_open_loops.py:c78a1a3d95",
+      "rule": "S1",
+      "text": "results.append((line, ident, kind, \"refused\", str(error)))"
+    },
+    {
+      "id": "site:bin/fm_open_loops.py:52b4be37cd",
+      "rule": "S1",
+      "text": "modes.add_argument(\"--check-actions\", action=\"store_true\", help=\"refuse acknowledgement with unactio"
+    },
+    {
+      "id": "site:bin/fm_slack_watch.py:e37e0dba84",
+      "rule": "S1",
+      "text": "return 'refused', 'allowlist_unparseable'"
+    },
+    {
+      "id": "site:bin/fm_slack_watch.py:71e3c6f306",
+      "rule": "S1",
+      "text": "return 'refused', 'missing_or_invalid_FM_SLACK_DM_USER'"
+    },
+    {
+      "id": "site:bin/fm_slack_watch.py:66d08c66f6",
+      "rule": "S1",
+      "text": "return 'refused', 'invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200'"
+    },
+    {
+      "id": "site:bin/fm_voice_records.py:3ad1f9034a",
+      "rule": "S1",
+      "text": "raise RecordError(\"refusing to queue an empty request\")"
+    }
+  ]
+}

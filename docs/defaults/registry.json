@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "system": "firstmate",
+  "policy": "Agent-set defaults are void until the owner rules (data/captain.md, 2026-12-06). Every new or modified cap, timeout, limit, retry back-off, slot count, or opt-in gate in runtime code must carry owner ratification here or an approved expiring inline exception.",
+  "defaults": [
+    {
+      "id": "F8-duration-no-progress-stop",
+      "file": "bin/fm-duration.py",
+      "name": "NO_PROGRESS_LIMIT",
+      "value": "900",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8: keep the 15-minute no-progress stop)",
+      "owner_date": "2026-12-06",
+      "effect": "Stops a tracked command only after 15 minutes with zero output and zero process-tree CPU progress."
+    },
+    {
+      "id": "F11-auto-review-poll-interval",
+      "file": "bin/fm-pr-auto-review.py",
+      "name": "FM_PR_AUTO_REVIEW_INTERVAL",
+      "value": "120",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F11: keep the 120 s cadence)",
+      "owner_date": "2026-12-06",
+      "effect": "Polling cadence in seconds for automatic PR review reconciliation."
+    },
+    {
+      "id": "F16-open-pr-obligation-limit",
+      "file": "bin/fm_open_loops.py",
+      "name": "open_pr",
+      "value": "1800",
+      "provenance": "owner-set",
+      "owner_quote": "assigned work never waits idle for more than 30 minutes",
+      "owner_date": "2026-10-16",
+      "effect": "Flags an open PR waiting idle past 30 minutes."
+    },
+    {
+      "id": "F17-test-key-slots",
+      "file": "bin/fm-duration.py",
+      "name": "FM_TEST_KEY_SLOTS",
+      "value": "2",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F17: keep 2 concurrent slots per test key)",
+      "owner_date": "2026-12-06",
+      "effect": "Host-wide concurrent slot cap per individual test.<script> key."
+    },
+    {
+      "id": "F18-disk-floor-gib",
+      "file": "bin/fm-disk-floor-lib.sh",
+      "name": "FM_DISK_FLOOR_GIB",
+      "value": "20",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F18: keep 20 GiB disk distress floor)",
+      "owner_date": "2026-12-06",
+      "effect": "Defers new spawns when free disk drops below 20 GiB."
+    },
+    {
+      "id": "C2-premise-redesign-fail-streak",
+      "file": "bin/fm-premise-redesign-check.py",
+      "name": "FAIL_STREAK_REDESIGN_THRESHOLD",
+      "value": "2",
+      "provenance": "owner-approved",
+      "owner_quote": "Make patch rounds on the same premise instead of redesign impossible with a check (2026-12-06)",
+      "owner_date": "2026-12-06",
+      "effect": "Requires a head-bound premise-redesign record after 2 consecutive review FAILs before dispatching round 3."
+    },
+    {
+      "id": "F1-cancel-watcher-hosted-max-timeout",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.cancel-on-failure",
+      "value": "360",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #608 cancel-on-failure outer GitHub-hosted 360m backstop)",
+      "owner_date": "2026-12-07",
+      "effect": "Outer GitHub Actions hosted 360-minute job backstop on cancel-on-failure so the watcher outlives every behavior shard without an artificial internal deadline."
+    },
+    {
+      "id": "F8-duration-cleanup-limit",
+      "file": "bin/fm-duration.py",
+      "name": "CLEANUP_LIMIT",
+      "value": "21600",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8) + Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #639 post-stop cleanup SIGKILL bound)",
+      "owner_date": "2026-12-07",
+      "effect": "Post-stop cleanup SIGKILL extreme in seconds after a stop has already begun; never stops progressing work."
+    },
+    {
+      "id": "F8-duration-cleanup-secs",
+      "file": "bin/fm-duration.py",
+      "name": "FM_DURATION_CLEANUP_SECS",
+      "value": "CLEANUP_LIMIT",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8) + Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #639 post-stop cleanup SIGKILL env override)",
+      "owner_date": "2026-12-07",
+      "effect": "Env override for post-stop cleanup SIGKILL extreme in seconds, defaulting to CLEANUP_LIMIT."
+    },
+    {
+      "id": "F8-watch-check-absolute-secs",
+      "file": "bin/fm-watch.sh",
+      "name": "FM_CHECK_ABSOLUTE_SECS",
+      "value": "21600",
+      "provenance": "owner-approved",
+      "owner_quote": "yes (defaults-inventory.md F8) + Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (PR #639 watcher check extreme)",
+      "owner_date": "2026-12-07",
+      "effect": "Preserved 6-hour watcher-check extreme in seconds after F8 removed ABSOLUTE_LIMIT from bin/fm-duration.py."
+    },
+    {
+      "id": "W1-ci-full-matrix-heavy-timeout",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.full-matrix",
+      "value": "120",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (Wave 1.1 consolidated full-matrix heavy job backstop)",
+      "owner_date": "2026-12-07",
+      "effect": "Heavy-tier 120-minute job backstop on full-matrix covering Herdr shards."
+    },
+    {
+      "id": "W1-ci-full-matrix-normal-timeout",
+      "file": ".github/workflows/ci.yml",
+      "name": "timeout-minutes",
+      "context": "jobs.full-matrix.steps",
+      "value": "60",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (Wave 1.1 consolidated full-matrix normal step tripwire)",
+      "owner_date": "2026-12-07",
+      "effect": "Normal-tier 60-minute step timeout on consolidated full-matrix lint, concurrency, portable, and Herdr steps."
+    },
+    {
+      "id": "W1-ci-full-matrix-max-parallel",
+      "file": ".github/workflows/ci.yml",
+      "name": "max-parallel",
+      "value": "24",
+      "provenance": "owner-approved",
+      "owner_quote": "Execute Waves 0 through 6 in data/scale-delivery-reset-20261207/playbook.md in order (Wave 1.1 full-matrix 24-slot cap reserving >= 16 Linux slots for PRs)",
+      "owner_date": "2026-12-07",
+      "effect": "Caps concurrent full-matrix jobs on main at 24 of 40 account Linux slots so PR checks retain >= 16 slots."
+    },
+    {
+      "id": "home-note-max-bytes",
+      "file": "bin/fm-session-start.sh",
+      "name": "HOME_NOTE_MAX_BYTES",
+      "value": "65536",
+      "provenance": "owner-approved",
+      "owner_quote": "data/digest/*.md print at the end of FLEET STATE; no line cap; a 64 KB runaway-only byte cap with a loud \"NOTE CUT\" line",
+      "owner_date": "2026-12-07",
+      "effect": "Runaway-only 64 KiB byte cap per data/digest/*.md home note in the session-start digest, emitting NOTE CUT when exceeded."
+    }
+  ]
+}

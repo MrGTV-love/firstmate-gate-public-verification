@@ -1,0 +1,102 @@
+{
+  "schema": "fm-mandatory-triggers.v1",
+  "owner": ".agents/skills/agent-skill-trigger-index/SKILL.md",
+  "triggers": [
+    {
+      "id": "stale-wake",
+      "pattern": "\\bstale:",
+      "flags": "i",
+      "skills": ["stuck-crewmate-recovery"]
+    },
+    {
+      "id": "check-wake",
+      "pattern": "\\bcheck:",
+      "flags": "i",
+      "skills": ["check-result-handling"]
+    },
+    {
+      "id": "procevent-wake",
+      "pattern": "\\bprocevent\\b",
+      "flags": "i",
+      "skills": ["process-event-sources"]
+    },
+    {
+      "id": "ask-user-finding",
+      "pattern": "\\bask-user\\b",
+      "flags": "i",
+      "skills": ["ask-user-authority"]
+    },
+    {
+      "id": "secondmate",
+      "pattern": "\\bsecondmate\\b",
+      "flags": "i",
+      "skills": ["secondmate-provisioning"]
+    },
+    {
+      "id": "bootstrap-diagnostics",
+      "pattern": "\\b(MISSING|MISSING_MANUAL|PATH_MISSING|PRESENTATION_UNAVAILABLE|BACKEND_INVALID|NEEDS_GH_AUTH|TANGLE|FLEET_SYNC|SECONDMATE_SYNC|SECONDMATE_LIVENESS|SECONDMATE_HANDOFF|NUDGE_SECONDMATES|STARTUP_MEMORY_BUDGET|NETWORK_CHECKS|HOME_SUMMARY|BACKLOG_RECONCILE|MODEL_FRESHNESS|REVIEW_RUNNER)\\b",
+      "flags": "",
+      "skills": ["bootstrap-diagnostics"]
+    },
+    {
+      "id": "quota-array-dispatch",
+      "pattern": "\\b(quota-axi|spendPriority)\\b",
+      "flags": "i",
+      "skills": ["quota-axi", "quota-array-dispatch"]
+    },
+    {
+      "id": "diagnostic-reasoning-repeat",
+      "pattern": "\\b(repeat-mistake|keep getting wrong|root[- ]cause|diagnostic report|diagnose this bug|reported bug)\\b",
+      "flags": "i",
+      "skills": ["diagnostic-reasoning"]
+    },
+    {
+      "id": "record-divergence",
+      "pattern": "\\bRECORD DIVERGENCE\\b",
+      "flags": "",
+      "skills": ["captain-hold-lifecycle"]
+    },
+    {
+      "id": "away-quiet-command",
+      "pattern": "(^|\\s)/(afk|quiet)\\b|\\bFIRSTMATE_OP: v1 away-supervisor:",
+      "flags": "",
+      "skills": ["afk"]
+    },
+    {
+      "id": "fmx-relay-wake",
+      "pattern": "\\b(x-mention|x-mode-error|public-followup)\\b",
+      "flags": "i",
+      "skills": ["fmx-respond"]
+    },
+    {
+      "id": "guard-design-gate",
+      "pattern": "\\bguard-design\\b|--guard-design\\b|docs/guards/|\\.github/(workflows|v3)/|scripts/ci/|bin/fm-(?:pr-merge|pr-auto-review|guard-readiness|prepush-check|dod-registry|dod-lib|review-record|review-runner|role-lib|write-confinement|slot-provision-lib|arm-pretool-check|arm-command-policy)|triggers\\.json|\\b(guard|guards|ratchet|ratchets|enforcement[- ]plane|enforcement[- ]gate|merge[- ]gate|pre-?push(?:\\s+check)?|allowlist|deny[- ]?list|blocklist|confinement|pre-code\\s+seal)\\b[^\\n]{0,80}\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|bypass|enforce|protect|gate|ship|implement|build|write)\\b|\\b(add|change|create|design|establish|fix|harden|modify|refactor|update|tighten|weaken|remove|loosen|enforce|implement|ship|build|write)\\b[^\\n]{0,80}\\b(guards?|ratchets?|enforcement[- ]gates?|merge[- ]gates?|pre-?push|allowlists?|deny[- ]?lists?|baseline)\\b",
+      "flags": "i",
+      "skills": ["guard-design"]
+    },
+    {
+      "id": "eval-design-gate",
+      "pattern": "\\beval-design\\b|--eval-design\\b|check_evidence\\.py|eval-plan\\.json|eval-custody|review-rubric\\.md|cold-verifier-constitution\\.md|\\b(eval[-_ ]?(suite|plan|scorer|rubric|benchmark|gate)|calibration\\s+witness(?:es)?|min_itt_pass_rate|held[-_ ]out\\s+(corpus|cases|dataset))\\b|\\b(benchmarks?|scorers?|rubrics?)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|promot(?:e|ion)|gate|regression|ship|tune|write|implement)\\b|\\b(add|build|change|create|design|establish|fix|harden|update|modify|refactor|calibrate|write|implement|ship|tune|wire)\\b[^\\n]{0,80}\\b(eval(?:uation)?s?\\b|benchmarks?|scorers?|rubrics?|evals?/)",
+      "flags": "i",
+      "skills": ["eval-design"]
+    },
+    {
+      "id": "hook-design-gate",
+      "pattern": "\\bhook-design\\b|--hook-design\\b|\\.pre-commit-(?:config|hooks)\\.ya?ml|\\.githooks/|\\.(?:claude|codex|cursor|gemini|grok|agents)/hooks(?:\\.json|/)|\\.claude/(?:settings(?:\\.local)?\\.json|mods/[^\\s]+/hooks/)|\\.(?:omp|pi)/extensions/|\\.opencode/plugins/|bin/fm-agy-rewake\\.sh|\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b[^\\n]{0,80}\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit|rewake|autoarm|hold-release)\\b|\\b(hooks?|PreToolUse|PostToolUse|SessionStart|SessionEnd|TurnEnd|UserPromptSubmit)\\b[^\\n]{0,80}\\b(add|build|change|create|design|establish|fix|harden|implement|modify|refactor|register|ship|update|wire|write)\\b",
+      "flags": "i",
+      "skills": ["hook-design"]
+    },
+    {
+      "id": "guard-hook-audit-scout",
+      "pattern": "\\bhook-audit\\b|\\b(audit|assess|usefulness|false[- ]?trips?|missed\\s+trips?|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b[^\\n]{0,80}\\b(existing\\s+)?(hooks?|guards?)\\b|\\b(hooks?|guards?)\\b[^\\n]{0,80}\\b(audit|usefulness|false[- ]?trips?|missed\\s+trips?|noise|rarely\\s+trips?|never\\s+trips?|keep,?\\s+change,?\\s+or\\s+remove)\\b|\\b(read-only|scout)\\b[^\\n]{0,80}\\b(review|inspect|check|audit)\\b[^\\n]{0,60}\\b(hooks?|guards?)\\b|\\b(review|inspect)\\b[^\\n]{0,40}\\bexisting\\s+(hooks?|guards?)\\b",
+      "flags": "i",
+      "skills": ["guard-design", "hook-audit"]
+    },
+    {
+      "id": "verify_vernant_dispatch",
+      "pattern": "\\bVernantDispatch\\b|\\brefs/claims/GRE-|\\bfm-landing-loop\\b|\\b(SyncLinearToTasks|AcquireClaimCAS|RecoverExpiredClaim|CloseAfterMerge|NoDoubleActiveWorker|NoForgottenClaim|NoPrematureClose|NoAutonomousMergeOnRedMain)\\b|\\bdual[-\\s]+operator\\s+claim\\s+lock(?:s|ing)?\\b|\\blease[-\\s]+expiry\\s+recovery\\b|\\brolling[-\\s]+main\\s+circuit\\s+breaker\\b|\\bred[-\\s]+main\\s+merge\\s+gat(?:e|es|ing)\\b",
+      "flags": "i",
+      "skills": ["verify-vernant-dispatch"]
+    }
+  ]
+}

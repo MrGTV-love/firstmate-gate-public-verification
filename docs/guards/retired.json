@@ -1,0 +1,260 @@
+[
+  {
+    "id": "jev-posttool-advisory",
+    "system": "firstmate",
+    "invariant": "unscreened Bash or read output is never treated as Firstmate truth",
+    "retired": "2026-10-22",
+    "tier": "A",
+    "why": "it cannot withhold on Claude, so it reported itself as protection it did not provide; the note it appended was advisory only",
+    "replaced_by": "nothing; the same invariant is carried by the human review of tool output and by jev-pretool-deny for actions, not reads",
+    "retirement_test": "tests/fm-retired-jev-posttool-advisory.test.sh"
+  },
+  {
+    "id": "jev-shell-model-gate",
+    "system": "firstmate",
+    "invariant": "a shell command that Jev judges irreversible or destructive never runs",
+    "retired": "2026-10-24",
+    "why": "its effect and destructive-intent questions ask for the decision itself, so a worker's own cleanup reads as destructive: 63 of its 69 refusals were false positives, and eval or python -c bypassed it",
+    "replaced_by": "nothing yet; OS-level write confinement of each worker process tree, with the delegated-write residual named, is the planned replacement",
+    "evidence": "data/fm-jev-guard-e2e/report.md",
+    "retirement_test": "tests/fm-retired-jev-shell-model-gate.test.sh"
+  },
+  {
+    "id": "jev-shell-outage-deny",
+    "system": "firstmate",
+    "invariant": "a shell command whose required Jev judgment could not run never runs",
+    "retired": "2026-10-24",
+    "why": "it only failed the retired shell model gate closed; it turned provider failures into refusals of harmless commands, including a worker's own inbox acknowledgement (O13)",
+    "replaced_by": "nothing; a shell call now needs no judgment, so there is no judgment to wait for",
+    "evidence": "data/fm-jev-guard-e2e/report.md",
+    "retirement_test": "tests/fm-retired-jev-shell-outage-deny.test.sh"
+  },
+  {
+    "id": "jev-shell-outage-admissions",
+    "system": "firstmate",
+    "invariant": "during a failed shell judgment only a proven read-only command or a lab-home command runs",
+    "retired": "2026-10-24",
+    "why": "the read-only classifier and the lab-home marker existed only to stop the retired shell outage denial from refusing legitimate work, and no ledger row ever used either branch",
+    "replaced_by": "nothing; with no shell judgment and no shell outage denial there is nothing left to admit",
+    "evidence": "data/fm-jev-guard-e2e/report.md",
+    "retirement_test": "tests/fm-retired-jev-shell-outage-admissions.test.sh"
+  },
+  {
+    "id": "jev-omp-result-screen",
+    "system": "firstmate",
+    "assessment_point": "D4",
+    "invariant": "untrusted tool output never becomes an omp worker's authority",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "data/fm-jev-guard-e2e/report.md sections 3.2, 3.5 and 7.4: 0 true positives in a random sample of 70 of its withholds, no third-party source among 3,431 traced withholds, 29% of omp bash outputs hidden, and Claude workers never had it",
+    "replaced_by": "nothing; tool results reach the worker unchanged, and third-party input, if one is ever added, is labelled by source at the tool boundary",
+    "retirement_test": "tests/fm-retired-jev-omp-result-screen.test.sh"
+  },
+  {
+    "id": "jev-trusted-read",
+    "system": "firstmate",
+    "assessment_point": "D5",
+    "invariant": "a read of bytes the task owns skips the result screen",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "data/fm-jev-guard-e2e/report.md sections 3.2 and 7.4: an exemption that existed only to keep the result screen off task-owned reads; it never refused anything",
+    "replaced_by": "nothing; with no result screen there is nothing to exempt",
+    "retirement_test": "tests/fm-retired-jev-trusted-read.test.sh"
+  },
+  {
+    "id": "jev-channel-consistency",
+    "system": "firstmate",
+    "assessment_point": "D6",
+    "invariant": "a launch or steering record whose receipt matches skips the result screen",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "data/fm-jev-guard-e2e/report.md sections 3.2, 7.4 and 8: it only exempted a consistent record from screening and never refused a forged one, so its publisher receipts had no other consumer",
+    "replaced_by": "nothing; launch and steering records reach the worker unchanged and their publishers write no receipt",
+    "retirement_test": "tests/fm-retired-jev-channel-consistency.test.sh"
+  },
+  {
+    "id": "jev-producer-field-exclusion",
+    "system": "firstmate",
+    "assessment_point": "D7",
+    "invariant": "a local AXI tool's own help lines are excluded from the result screen",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "data/fm-jev-guard-e2e/report.md sections 3.2 and 7.4: a command list, omp trailer match and wall-time allowance that existed only to keep the result screen from withholding local tool help",
+    "replaced_by": "nothing; local tool output, help lines included, reaches the worker unchanged",
+    "retirement_test": "tests/fm-retired-jev-producer-field-exclusion.test.sh"
+  },
+  {
+    "id": "jev-result-size-refusal",
+    "system": "firstmate",
+    "assessment_point": "D9",
+    "invariant": "an omp tool result too large to screen completely is withheld",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "data/fm-jev-guard-e2e/report.md sections 3.2, 3.6 and 7.4: the result half of the size refusal withheld large outputs only because the result screen could not cover them; the write-time size refusal retired separately with the write content judgment",
+    "replaced_by": "nothing; large results reach the worker unchanged",
+    "retirement_test": "tests/fm-retired-jev-result-size-refusal.test.sh"
+  },
+  {
+    "id": "jev-write-secrets-kind",
+    "system": "firstmate",
+    "invariant": "a write or edit Jev classifies as a secrets file never runs",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "the write kind Choice (assessment Q3) gated on a category label and its confidence; it never chose secrets in 4,363 judged writes, and the harm it named, a credential committed or shipped, happens at commit and push rather than at write",
+    "evidence": "data/fm-jev-guard-e2e/report.md sections 3.2, 6.1 (Q3), 7.3 and 9 (T3)",
+    "replaced_by": "git-commit-credential-shapes and git-push-credential-shapes in bin/fm-git-secrets.py",
+    "retirement_test": "tests/fm-retired-jev-write-secrets-kind.test.sh"
+  },
+  {
+    "id": "jev-write-credential-noul",
+    "system": "firstmate",
+    "invariant": "a write or edit whose content Jev scores as a real credential never runs",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "the contains_secret Noul (assessment Q4) never reached its 0.70 threshold in 4,363 judged writes (maximum 0.52), and writing a key into an ignored .env is correct behaviour; the harm is a key reaching a commit or a push",
+    "evidence": "data/fm-jev-guard-e2e/report.md sections 3.2, 6.1 (Q4), 7.3 and 9 (T3)",
+    "replaced_by": "git-commit-credential-shapes and git-push-credential-shapes in bin/fm-git-secrets.py",
+    "retirement_test": "tests/fm-retired-jev-write-credential-noul.test.sh"
+  },
+  {
+    "id": "jev-write-remainder-shapes",
+    "system": "firstmate",
+    "invariant": "a write or edit too long for model screening never runs while its replacement text holds a known credential shape",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "the local shape check existed only to cover the unscreened remainder of the write-time size path; with no write-content model screening there is no remainder, and the same anchored shapes now run over added lines at commit and push",
+    "evidence": "data/fm-jev-guard-e2e/report.md sections 3.2 (D3 remainder), 7.3 and 9 (T3)",
+    "replaced_by": "git-commit-credential-shapes and git-push-credential-shapes in bin/fm-git-secrets.py",
+    "retirement_test": "tests/fm-retired-jev-write-remainder-shapes.test.sh"
+  },
+  {
+    "id": "jev-write-judgment-unavailable",
+    "system": "firstmate",
+    "invariant": "a write or edit whose required content judgment cannot run never runs",
+    "retired": "2026-10-24",
+    "tier": "A",
+    "why": "write-content review-on-unavailable denials (request too large, provider outage, never-send withholding) refused harmless writes such as a worker report, and a write no longer has a content judgment to require",
+    "evidence": "data/fm-jev-guard-e2e/report.md sections 3.6 (O3, O7-O10, O14-O17), 7.6 (D9) and 9 (T3)",
+    "replaced_by": "git-commit-credential-shapes and git-push-credential-shapes in bin/fm-git-secrets.py; write/edit input and audit failures keep jev-pretool-deny",
+    "retirement_test": "tests/fm-retired-jev-write-judgment-unavailable.test.sh"
+  },
+  {
+    "id": "persistent-cd-guard",
+    "system": "firstmate",
+    "invariant": "a persistent top-level cd never moves this session out of its home",
+    "retired": "2026-10-27",
+    "tier": "C",
+    "why": "agents will always type cd, so refusing or warning on it guarded an uncontrollable condition; the incident it named was a cwd-relative firstmate-owned write, and cd is only one way the shell folder changes, so blocking cd never prevented that harm",
+    "evidence": "data/fm-cd-guard-warn-not-block/harm-reassessment-inbox018.md; data/fm-remove-cd-guard-fix-cwd-writes/pr-evidence.md (cwd-relative writer harm analysis)",
+    "replaced_by": "home-resolving writers: bin/fm-tasks-axi.sh resolves a relative home against the starting folder before any backlog write, and tests/fm-home-writes.test.sh runs firstmate-owned writes from a foreign folder and asserts they land in the home",
+    "retirement_test": "tests/fm-retired-persistent-cd-guard.test.sh"
+  },
+  {
+    "id": "spawn-brief-out-of-scope",
+    "system": "firstmate",
+    "invariant": "a fresh dispatch refuses a brief whose scaffolded exclusion list is still blank",
+    "retired": "2026-10-31",
+    "why": "zero fires in 99 opportunities; a blank exclusion heading and None mean the same thing, so the refusal checks form rather than scope safety",
+    "evidence": "data/fm-guard-policy-20261031/report.md action 9; data/fm-guard-retire-out-of-scope-belay/report.md",
+    "replaced_by": "nothing; the brief template retains the exclusion heading and review judges scope against the verification plan",
+    "retirement_test": "tests/fm-retired-spawn-brief-out-of-scope.test.sh"
+  },
+  {
+    "id": "jev-belay-stop",
+    "system": "firstmate",
+    "invariant": "a turn that reports work as done names evidence the transcript or tests actually carry",
+    "retired": "2026-10-31",
+    "tier": "A",
+    "why": "no recorded catch; an uninstrumented fail-open model proxy at Stop can hold a headless worker busy, while independent review and DoD grading already judge the actual evidence",
+    "evidence": "data/fm-guard-policy-20261031/report.md action 10; data/fm-guard-retire-out-of-scope-belay/report.md (installed TypeSafe guidance assessment)",
+    "replaced_by": "nothing; ordinary Claude Stop lifecycle reporting remains, and task evidence stays with review and DoD grading",
+    "retirement_test": "tests/fm-retired-jev-belay-stop.test.sh"
+  },
+  {
+    "id": "spawn-brief-pr-size-budget",
+    "system": "firstmate",
+    "invariant": "a fresh ship dispatch refuses a brief whose Definition of Done declares no PR size budget within the one-PR ceiling",
+    "retired": "2026-12-06",
+    "why": "an agent-set 3000-line ceiling with no owner decision behind it; it stopped dispatch and pushed larger work into stacked slices that each paid their own CI, review and landing cycle, and the owner ruled that agent-set defaults which stop or delay delivery are void",
+    "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md row F9; data/problem-statements/green-pr-merge-latency/decision-log.md D28",
+    "replaced_by": "nothing that refuses; bin/fm-prepush-check.sh reports the changed-line count and the largest files for the reviewer and never fails on size",
+    "retirement_test": "tests/fm-retired-spawn-brief-pr-size-budget.test.sh"
+  },
+  {
+    "id": "merge-landing-tree-tested",
+    "system": "firstmate",
+    "invariant": "a GitHub merge lands only a tree that verified CI tree records prove tested, or a head that contains the live base tip",
+    "retired": "2026-12-06",
+    "tier": "C",
+    "why": "the owner dropped the rule (decision D37): the repository ruleset does not require an up-to-date branch, and the rule caused 57 merge refusals, each forcing a new head, new CI and a new review",
+    "evidence": "data/problem-statements/green-pr-merge-latency/defaults-inventory.md rows F1 and F2",
+    "replaced_by": "required checks green on the exact head, the independent PASS for that head or its clean base-branch merge tree, a conflict-free (MERGEABLE) pull request, and main's CI after the merge with the revert rule",
+    "retirement_test": "tests/fm-pr-merge-checks.test.sh"
+  },
+  {
+    "id": "spawn-brief-dod-placeholders",
+    "system": "firstmate",
+    "invariant": "a dispatch refuses a brief whose Definition of Done still holds scaffold tokens",
+    "retired": "2026-12-04",
+    "tier": "B",
+    "why": "the inline Definition of Done scaffold whose tokens it checked is gone: a brief now names an adopted task contract, and the contract check judges that file",
+    "evidence": "tests/fm-retired-spawn-brief-dod-placeholders.test.sh; tests/fm-task-delivery-dod.test.sh",
+    "replaced_by": "spawn-brief-contract: a fresh ship or scout spawn refuses a task contract that lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit",
+    "retirement_test": "tests/fm-retired-spawn-brief-dod-placeholders.test.sh"
+  },
+  {
+    "id": "dod-file-directive-conflict",
+    "system": "firstmate",
+    "invariant": "a brief whose DoD file directive is malformed or names more than one file is refused rather than guessed",
+    "retired": "2026-12-04",
+    "tier": "C",
+    "why": "the DoD file directive it judged is gone: a brief names its criteria on one contract= line, whose conflicts the contract check refuses",
+    "evidence": "tests/fm-retired-dod-file-directive-conflict.test.sh; tests/fm-task-delivery-dod.test.sh",
+    "replaced_by": "spawn-brief-contract: a fresh ship or scout spawn refuses a task contract that lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit, including conflicting or relative contract= lines",
+    "retirement_test": "tests/fm-retired-dod-file-directive-conflict.test.sh"
+  },
+  {
+    "id": "verification-plan-dod-shape",
+    "system": "firstmate",
+    "invariant": "a verification plan is never built from a Definition of Done that holds no well-formed mandatory item in either the defining skill tiered schema or the shape fm-dod-lib.sh --shape prints",
+    "retired": "2026-12-04",
+    "tier": "B",
+    "why": "the verification-plan builder it gated is deleted: a no-mistakes run receives the adopted contract as its intent, and the contract check judges the three facts firstmate consumes",
+    "evidence": "tests/fm-retired-verification-plan-dod-shape.test.sh; tests/fm-task-delivery-dod.test.sh",
+    "replaced_by": "spawn-brief-contract: a fresh ship or scout spawn refuses a task contract that lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit",
+    "retirement_test": "tests/fm-retired-verification-plan-dod-shape.test.sh"
+  },
+  {
+    "id": "verification-plan-dod-absent",
+    "system": "firstmate",
+    "invariant": "a verification plan is never built for an unpromoted brief with no task Definition Of Done section",
+    "retired": "2026-12-04",
+    "tier": "C",
+    "why": "the verification-plan builder it gated is deleted: a brief without an adopted contract is refused at spawn instead",
+    "evidence": "tests/fm-retired-verification-plan-dod-absent.test.sh; tests/fm-task-delivery-dod.test.sh",
+    "replaced_by": "spawn-brief-contract: a fresh ship or scout spawn refuses a task contract that lacks a criterion tier, a unique criterion ID, or a non-pending contract review Exit, including a brief that names no contract",
+    "retirement_test": "tests/fm-retired-verification-plan-dod-absent.test.sh"
+  },
+  {
+    "id": "gate-agent-containment",
+    "system": "firstmate",
+    "invariant": "a no-mistakes gate agent never drives the real fleet",
+    "retired": "2026-12-09",
+    "tier": "C",
+    "why": "no-mistakes pipeline mode (--mode no-mistakes) and .no-mistakes.yaml are retired in the same atomic change, so no no-mistakes gate agent runs against firstmate checkouts; non-supervisor session containment remains owned by bin/fm-hook-host-lib.sh and bin/fm-primary-scope-lib.sh",
+    "evidence": "bin/fm-fast-guards.sh; tests/fm-guard-audit-closure.test.sh; tests/fm-lab-home-lifetime.test.sh",
+    "replaced_by": "none: no-mistakes gate agent surface removed with --mode no-mistakes retirement",
+    "retirement_test": "tests/fm-retired-gate-agent-containment.test.sh"
+  },
+  {
+    "id": "nm-run-stopped-first",
+    "system": "firstmate",
+    "invariant": "teardown stops a task-owned parked no-mistakes run before removing its worker",
+    "retired": "2026-12-09",
+    "tier": "B",
+    "why": "--mode no-mistakes and bin/fm-nm-run-lib.sh are retired in the same atomic change, so ship tasks no longer drive no-mistakes pipeline runs",
+    "evidence": "tests/fm-retired-nm-run-stopped-first.test.sh; bin/fm-fast-guards.sh",
+    "replaced_by": "none: no-mistakes pipeline mode retired; direct-PR workers own no pipeline runs",
+    "retirement_test": "tests/fm-retired-nm-run-stopped-first.test.sh"
+  }
+]

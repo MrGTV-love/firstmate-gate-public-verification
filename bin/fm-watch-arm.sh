@@ -1,0 +1,889 @@
+#!/usr/bin/env bash
+# Safe, home-scoped (re-)arm of the firstmate watcher, with honest verification.
+#
+# The watcher (bin/fm-watch.sh) blocks until it has an actionable wake to
+# surface, then prints one reason line and exits. While state/.afk exists the
+# daemon owns triage and the watcher exits on every wake for the daemon to
+# classify. Reliability depends on arming through a mechanism that SURVIVES the
+# call and NOTIFIES on exit, so firstmate must run this script as the harness's
+# own tracked background task (e.g. run_in_background), or - for a Claude
+# primary - inside the Stop asyncRewake hook's foreground process tree
+# (bin/fm-claude-stop-autoarm.sh), where the harness owns the process group and
+# the hook's exit-2 rewake is the notification. Run it as its own standalone
+# background task, never bundled onto the tail of another command.
+# NEVER fire it and forget with a shell `&` inside another call: that backgrounded
+# child is reaped when the call returns, leaving NO watcher running and a false
+# "already running" off the dying process. That exact mistake silently took
+# supervision down for ~30 minutes.
+# On a harness with a PreToolUse-equivalent hook, bin/fm-arm-pretool-check.sh
+# applies the command-position policy before the command runs; see
+# docs/arm-pretool-check.md for the blessed tree and deny reason codes. It is a
+# pre-execution seatbelt, not a substitute for the verification here.
+#
+# This script forks the watcher as a tracked child, then VERIFIES the outcome
+# before it settles in. It confirms a watcher process is genuinely alive AND the
+# liveness beacon (state/.last-watcher-beat) is fresh within
+# fm_watcher_stale_grace (bin/fm-wake-lib.sh, the same value fm-watch.sh's
+# pre-claim check reads, so both agree on "already running"), and prints
+# exactly one unambiguous status line:
+#   watcher: started pid=<N> (beacon fresh)              - it launched one and confirmed it
+#   watcher: attached pid=<N> (beacon <age>s)            - a live+fresh successor holds the lock;
+#                                                          this arm attaches and follows it
+#   watcher: attached pid=<N> (stale beacon <age>s)      - a live holder with an old beacon, not proven
+#                                                          stalled; followed, but not verified healthy
+#   watcher: FAILED - no live watcher with a fresh beacon  - could not confirm one
+#   watcher: FAILED - cycle ended without an actionable reason
+#                                                        - a clean cycle ended with no wake and no
+#                                                          verified healthy successor
+#   watcher: FAILED - attached watcher pid=<N> stalled (no CPU or beacon progress for <bound>s; beacon <age>s)
+#                                                        - the followed holder is alive but proven to
+#                                                          make no progress for the stall bound
+# A handling successor launched with FM_WATCH_LATE_FAILURE_MARK=<path> reports a
+# startup failure that comes after its waiter stopped waiting: the waiter creates
+# that file when it delivers the wake without the successor's result, and the
+# arm that removes it appends its FAILED line to the durable wake queue as a
+# main-owned `check: watcher-successor-failed:` row. Whoever
+# removes the file first, this arm or its waiter, is the one that reports, so the
+# failure is delivered once. A started or attached arm removes it unreported.
+# It NEVER reports started or healthy off a stale beacon or a dead/reused pid, and
+# reports a stale-beacon attachment only as such: a
+# stale-beacon or dead-pid holder either self-heals (the fresh child steals the
+# dead lock per the singleton self-eviction/steal path and is confirmed) or this
+# returns the FAILED line. On started it waits the child and propagates the wake
+# reason; on attached it stays live across identity-matched successors. Once
+# attached, a stale beacon alone does not end the followed cycle: while that
+# holder is alive and the lock still names it under the same identity, the arm
+# keeps following it, as a started arm waits out a slow child, until the lock
+# changes or fm_progress_check (bin/fm-timeout-lib.sh) proves the holder's
+# process tree and beacon made no progress for fm_watcher_stall_bound
+# (bin/fm-wake-lib.sh), the proof on which the watcher's own re-arm evicts it;
+# there it fails with the stalled-holder line so its owner's retry replaces the
+# holder. Re-arm admits the same way: a live, identity-matched holder with an
+# old beacon that is not proven stalled is attached to and followed. A cycle
+# that ends with no reason line and no healthy successor is resolved against the
+# watcher's identity-bound delivery record: a matching record reports that wake
+# and exits 0, and only a cycle that delivered nothing is the typed nonzero
+# failure. Neither is ever a clean empty completion. On FAILED it exits non-zero
+# so the failure is loud. A live cycle already present means re-arm attaches - do
+# not start a second watcher.
+#
+# Every observed watcher cycle appends one tab-separated lifecycle record to
+# state/.watch-cycle-exits.log. The arm layer owns that bounded ledger; it records
+# arm/watcher identities, timestamps, exit/signal classification, beacon age,
+# lock identity before and after close, and successor disposition. The separate
+# state/.watch-triage.log remains exclusively the watcher's absorbed-wake debug
+# log and is never written here.
+#
+# --restart: stop ONLY this FM_HOME's watcher (the pid recorded in THIS home's
+# state/.watch.lock) and own a fresh cycle, or attach if a verified live peer
+# wins the singleton while the duplicate child stands down. It
+# resolves and signals exactly that pid, so it can never touch another home's
+# watcher. NEVER `pkill -f
+# bin/fm-watch.sh`: that pattern matches every firstmate home's watcher
+# (secondmate homes run the same script) and would kill siblings.
+#
+# --take-over <arm-pid>: own the cycle that arm <arm-pid> owns, for an owner
+# that left a successor cycle running through main's turn and now parks again
+# (bin/fm-supervision-host.sh). Only when this home's healthy watcher is that
+# arm's own child, it stops that watcher by its locked identity: a cycle that
+# delivered a reason before the stop landed reports it exactly as an attached
+# arm would, and otherwise this arm owns a fresh cycle as a plain arm does.
+# Recovery restoration follows docs/watcher-continuity.md "Generation reuse";
+# an unconfirmed stop leaves downtime for the fresh cycle's recovery check.
+# Any other watcher, or one that outlives the stop,
+# is attached to exactly as a plain arm attaches.
+#
+# --stop: the same home-scoped stop without re-arming, for an owner that ends
+# its own supervision cycle on purpose (the supervision host's park boundary,
+# bin/fm-supervision-host.sh). The stopped watcher publishes downtime exactly
+# as any watcher close does; prints "watcher: stopped pid=<N>" or
+# "watcher: none running" and exits 0, or exits 1 when the watcher outlived
+# the stop. The watchdog supplies FM_WATCH_STOP_PID, FM_WATCH_STOP_IDENTITY and
+# FM_WATCH_STOP_IDLE_SECS to restrict an automatic --stop to its observed holder;
+# this script rechecks state/.watchdog-progress before signalling. A superseded
+# identity or resumed progress reports retained instead of stopping a successor.
+#
+# A copy of this script living under a disposable no-mistakes validation
+# checkout (a path containing /.no-mistakes/worktrees/) refuses every mode
+# outside a marked lab with
+# "watcher: FAILED - refusing to arm from a disposable validation checkout" and
+# exits 1 before touching any state: a watcher armed from there outlives the
+# validation step, holds the real home's lock, and keeps writing that home's
+# state from a checkout that is about to be deleted. A marked stock-layout lab
+# home is disposable and permitted; ordinary tests use the sandbox bypass
+# exported by tests/lib.sh.
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-supervision-lib.sh
+. "$SCRIPT_DIR/fm-supervision-lib.sh"
+# shellcheck source=bin/fm-timeout-lib.sh
+command -v fm_progress_check >/dev/null 2>&1 || . "$SCRIPT_DIR/fm-timeout-lib.sh"
+
+ARM_STARTED=0
+ARM_FAILURE_LINE=
+arm_started() {
+  ARM_STARTED=1
+  [ -z "${FM_WATCH_LATE_FAILURE_MARK:-}" ] || rm -f "$FM_WATCH_LATE_FAILURE_MARK" 2>/dev/null || true
+}
+arm_failed() {  # <FAILED line>
+  ARM_FAILURE_LINE=$1
+  echo "$1"
+}
+# shellcheck disable=SC2329 # Invoked by the EXIT trap.
+report_late_failure() {
+  local mark=${FM_WATCH_LATE_FAILURE_MARK:-}
+  [ -n "$mark" ] && [ "$ARM_STARTED" -eq 0 ] && [ -n "$ARM_FAILURE_LINE" ] || return 0
+  rm "$mark" 2>/dev/null || return 0
+  fm_wake_append check watcher-successor-failed \
+    "check: watcher-successor-failed: $ARM_FAILURE_LINE (handling successor arm pid=$$ was still starting when its wake went out)" || true
+}
+trap report_late_failure EXIT
+
+WATCH="$SCRIPT_DIR/fm-watch.sh"
+WATCH_LOCK="$STATE/.watch.lock"
+BEAT="$STATE/.last-watcher-beat"
+# "Fresh" is the watcher's own holder grace, so this arm and the watcher it may
+# start agree on "already running".
+GRACE=$(fm_watcher_stale_grace)
+# How long to observe the absence of a healthy successor after a cycle has
+# actually ended. This never terminates a running startup. Git Bash/MSYS needs
+# additional publication slack for its higher fork cost.
+case "${OSTYPE:-}" in
+  msys*|mingw*|cygwin*) ARM_CONFIRM_DEFAULT=30 ;;
+  *) ARM_CONFIRM_DEFAULT=10 ;;
+esac
+CONFIRM_TIMEOUT=${FM_ARM_CONFIRM_TIMEOUT:-$ARM_CONFIRM_DEFAULT}
+# Startup has no wall-clock cutoff. The 15-minute inactivity policy matches
+# fm-duration.py; the old override now shortens only this no-progress bound.
+START_NO_PROGRESS=${FM_ARM_CONFIRM_TIMEOUT:-$((15 * 60))}
+# Poll interval while attached to an existing healthy watcher.
+ATTACH_POLL=${FM_ARM_ATTACH_POLL:-0.5}
+# The no-progress interval the watcher's own re-arm must prove before it evicts
+# a live holder; an attached arm follows a slow holder until the same proof
+# (attach_and_wait), sampling it every tenth of the interval.
+STALL_BOUND=$(fm_watcher_stall_bound)
+PROGRESS_SAMPLE_EVERY=$(( STALL_BOUND / 10 ))
+[ "$PROGRESS_SAMPLE_EVERY" -ge 1 ] || PROGRESS_SAMPLE_EVERY=1
+CYCLE_LOG="$STATE/.watch-cycle-exits.log"
+CYCLE_LOG_LOCK="$STATE/.watch-cycle-exits.lock"
+CYCLE_LOG_MAX_BYTES=${FM_WATCH_CYCLE_LOG_MAX_BYTES:-262144}
+CYCLE_LOG_KEEP_LINES=${FM_WATCH_CYCLE_LOG_KEEP_LINES:-1000}
+ARM_PID=${BASHPID:-$$}
+case "$CYCLE_LOG_MAX_BYTES" in ''|*[!0-9]*|0) CYCLE_LOG_MAX_BYTES=262144 ;; esac
+case "$CYCLE_LOG_KEEP_LINES" in ''|*[!0-9]*|0) CYCLE_LOG_KEEP_LINES=1000 ;; esac
+
+# Lifecycle writes are bounded and best-effort so an observability failure
+# cannot stall an otherwise healthy watcher cycle. Take-over also uses the
+# owner's row as stop evidence; missing evidence takes the safe recovery path
+# (docs/watcher-continuity.md "Generation reuse").
+cycle_clean_field() {
+  printf '%s' "$1" | tr '\t\r\n' '   ' | cut -c1-512
+}
+
+lock_snapshot() {
+  local pid identity
+  pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
+  identity=$(cat "$WATCH_LOCK/pid-identity" 2>/dev/null || true)
+  printf 'pid:%s|identity:%s' "$(cycle_clean_field "${pid:-none}")" "$(cycle_clean_field "${identity:-none}")"
+}
+
+WATCH_DELIVERY_LOG="$STATE/.watch-deliveries.log"
+WATCH_DELIVERY_LOCK="$STATE/.watch-deliveries.lock"
+
+cycle_active=0
+cycle_watcher_pid=none
+cycle_watcher_identity=none
+cycle_origin=unknown
+cycle_started_at=0
+cycle_lock_before='pid:none|identity:none'
+
+cycle_begin() {
+  cycle_watcher_pid=$1
+  cycle_origin=$2
+  cycle_watcher_identity=$3
+  cycle_started_at=$(date +%s)
+  cycle_lock_before=$(lock_snapshot)
+  cycle_active=1
+}
+
+cycle_refresh_lock_before() {
+  [ "$cycle_active" -eq 1 ] || return 0
+  if [ "$HEALTHY_PID" = "$cycle_watcher_pid" ] && [ -n "$HEALTHY_IDENTITY" ]; then
+    cycle_watcher_identity=$HEALTHY_IDENTITY
+  fi
+  cycle_lock_before=$(lock_snapshot)
+}
+
+cycle_signal_name() {
+  local rc=$1 signal_number
+  case "$rc" in
+    ''|*[!0-9]*) printf 'unknown'; return ;;
+  esac
+  [ "$rc" -gt 128 ] || { printf 'none'; return; }
+  signal_number=$((rc - 128))
+  kill -l "$signal_number" 2>/dev/null || printf '%s' "$signal_number"
+}
+
+cycle_log_append() {
+  local exit_code=$1 signal=$2 reason=$3 successor=$4 ended_at beacon_age lock_after size tmp raw i
+  [ "$cycle_active" -eq 1 ] || return 0
+  ended_at=$(date +%s)
+  beacon_age=$(fm_watcher_beacon_age "$STATE") || beacon_age=none
+  lock_after=$(lock_snapshot)
+
+  i=0
+  while ! fm_lock_try_acquire "$CYCLE_LOG_LOCK"; do
+    [ "$i" -lt 20 ] || return 0
+    sleep 0.02
+    i=$((i + 1))
+  done
+  printf 'arm_pid=%s\twatcher_pid=%s\torigin=%s\tstarted_at=%s\tended_at=%s\texit_code=%s\tsignal=%s\treason=%s\tbeacon_age=%s\tlock_before=%s\tlock_after=%s\tsuccessor=%s\n' \
+    "$ARM_PID" \
+    "$(cycle_clean_field "$cycle_watcher_pid")" \
+    "$(cycle_clean_field "$cycle_origin")" \
+    "$cycle_started_at" \
+    "$ended_at" \
+    "$(cycle_clean_field "$exit_code")" \
+    "$(cycle_clean_field "$signal")" \
+    "$(cycle_clean_field "$reason")" \
+    "$beacon_age" \
+    "$(cycle_clean_field "$cycle_lock_before")" \
+    "$(cycle_clean_field "$lock_after")" \
+    "$(cycle_clean_field "$successor")" >> "$CYCLE_LOG" 2>/dev/null || true
+
+  size=$(wc -c < "$CYCLE_LOG" 2>/dev/null | tr -d '[:space:]')
+  case "$size" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$size" -ge "$CYCLE_LOG_MAX_BYTES" ]; then
+        tmp="$CYCLE_LOG.tmp.$ARM_PID"
+        raw="$tmp.raw"
+        tail -n "$CYCLE_LOG_KEEP_LINES" "$CYCLE_LOG" 2>/dev/null \
+          | tail -c "$CYCLE_LOG_MAX_BYTES" > "$raw" 2>/dev/null \
+          && awk 'NR > 1 || /^arm_pid=/' "$raw" > "$tmp" 2>/dev/null \
+          && mv -f "$tmp" "$CYCLE_LOG" 2>/dev/null
+        rm -f "$tmp" "$raw" 2>/dev/null || true
+      fi
+      ;;
+  esac
+  fm_lock_release "$CYCLE_LOG_LOCK"
+  cycle_active=0
+}
+
+# A persistent adapter passes the arm pid that just closed. Once this new arm
+# verifies its watcher, update that predecessor's final record in place so the
+# one-record-per-cycle ledger captures the actual successor outcome without an
+# extra synthetic lifecycle row. A taking-over arm names itself instead, so its
+# record of the cycle it took over names the cycle it started.
+cycle_mark_predecessor_successor() {
+  local successor=$1 predecessor=${2:-${FM_WATCH_PREDECESSOR_ARM_PID:-}} i tmp
+  case "$predecessor" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  [ -f "$CYCLE_LOG" ] || return 0
+  i=0
+  while ! fm_lock_try_acquire "$CYCLE_LOG_LOCK"; do
+    [ "$i" -lt 20 ] || return 0
+    sleep 0.02
+    i=$((i + 1))
+  done
+  tmp="$CYCLE_LOG.link.$ARM_PID"
+  awk -v target="arm_pid=$predecessor" -v replacement="successor=$(cycle_clean_field "$successor")" '
+    {
+      lines[NR] = $0
+      count = split($0, fields, "\t")
+      if (fields[1] == target) {
+        for (i = 1; i <= count; i += 1) {
+          if (fields[i] == "successor=none") last = NR
+        }
+      }
+    }
+    END {
+      for (i = 1; i <= NR; i += 1) {
+        if (i == last) sub(/\tsuccessor=none$/, "\t" replacement, lines[i])
+        print lines[i]
+      }
+    }
+  ' "$CYCLE_LOG" > "$tmp" 2>/dev/null && mv -f "$tmp" "$CYCLE_LOG" 2>/dev/null
+  rm -f "$tmp" 2>/dev/null || true
+  fm_lock_release "$CYCLE_LOG_LOCK"
+}
+
+clear_stale_recorded_watcher_lock() {
+  local lock_home lock_path lock_identity
+  lock_home=$(cat "$WATCH_LOCK/fm-home" 2>/dev/null || true)
+  lock_path=$(cat "$WATCH_LOCK/watcher-path" 2>/dev/null || true)
+  lock_identity=$(cat "$WATCH_LOCK/pid-identity" 2>/dev/null || true)
+  [ "$lock_home" = "$FM_HOME" ] || return 0
+  [ "$lock_path" = "$WATCH" ] || return 0
+  [ -n "$lock_identity" ] || return 0
+  fm_recovery_transition "$STATE/.watcher-down" clear-stale-lock "$WATCH_LOCK" downtime
+}
+
+# A watcher is "healthy" iff the lock names a live process that is genuinely THIS
+# home's watcher (the identity match guards against a recycled/reused pid) AND the
+# liveness beacon is fresh within GRACE. Sets HEALTHY_PID on success. This is the
+# single honesty gate: a dead pid, a reused pid, or a stale beacon all fail it, so
+# this script can never report a watcher that is not really there.
+HEALTHY_PID=
+HEALTHY_IDENTITY=
+HEALTHY_ATTACH_VERIFIED=0
+healthy_watcher() {
+  HEALTHY_PID=
+  HEALTHY_IDENTITY=
+  fm_agy_repair_budget_verify_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME" || return 1
+  HEALTHY_PID=$FM_WATCHER_HEALTHY_PID
+  HEALTHY_IDENTITY=$FM_WATCHER_HEALTHY_IDENTITY
+  HEALTHY_ATTACH_VERIFIED=1
+}
+
+report_attached() {
+  local age label=beacon
+  age=$(fm_watcher_beacon_age "$STATE") && age="${age}s" || age=never
+  [ "$HEALTHY_ATTACH_VERIFIED" -eq 1 ] || label='stale beacon'
+  arm_started
+  echo "watcher: attached pid=$HEALTHY_PID ($label $age)"
+}
+
+# Give a successor the same bounded confirmation window used for a fresh child.
+# Adapter-owned continuations normally win immediately, but the bound avoids a
+# false failure when process-close delivery and lock publication cross briefly.
+wait_for_healthy_successor() {
+  local deadline
+  # date(1) exposes whole seconds. Add one rounding second so a timeout of one
+  # second cannot collapse to a few milliseconds when called near a boundary.
+  deadline=$(( $(date +%s) + CONFIRM_TIMEOUT + 1 ))
+  while :; do
+    healthy_watcher && return 0
+    [ "$(date +%s)" -ge "$deadline" ] && return 1
+    sleep 0.2
+  done
+}
+
+fail_unexplained_cycle() {
+  arm_failed "watcher: FAILED - cycle ended without an actionable reason"
+  return 1
+}
+
+# Read the reason the current cycle's watcher recorded in the bounded
+# terminal-delivery ledger it publishes before releasing its lock. Sets
+# DELIVERED_REASON; fails when no record matches the cycle's pid and identity.
+DELIVERED_REASON=
+cycle_delivered_reason() {
+  local i clean_identity record_pid record_identity record_reason
+  DELIVERED_REASON=
+  clean_identity=$(printf '%s' "$cycle_watcher_identity" | tr '\t\r\n' '   ')
+  i=0
+  while ! fm_lock_try_acquire "$WATCH_DELIVERY_LOCK"; do
+    [ "$i" -lt 20 ] || return 1
+    sleep 0.02
+    i=$((i + 1))
+  done
+  if [ -f "$WATCH_DELIVERY_LOG" ]; then
+    while IFS=$'\t' read -r record_pid record_identity record_reason; do
+      if [ "$record_pid" = "$cycle_watcher_pid" ] && [ "$record_identity" = "$clean_identity" ]; then
+        DELIVERED_REASON=$record_reason
+      fi
+    done < "$WATCH_DELIVERY_LOG"
+  fi
+  fm_lock_release "$WATCH_DELIVERY_LOCK"
+  [ -n "$DELIVERED_REASON" ]
+}
+
+# Close a cycle whose reason line this arm could not read against that ledger.
+close_unobserved_cycle() {
+  if cycle_delivered_reason; then
+    printf '%s\n' "$DELIVERED_REASON"
+    return 0
+  fi
+  fail_unexplained_cycle
+  return 1
+}
+
+# True while <pid> is alive and this home's watcher lock still names it under
+# the identity this arm's current cycle attached to, whatever its beacon age.
+attached_holder_live() {
+  local pid=$1 lock_pid
+  lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
+  [ "$lock_pid" = "$pid" ] || return 1
+  fm_pid_alive "$pid" || return 1
+  fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1
+  [ "$FM_WATCHER_MATCHED_IDENTITY" = "$cycle_watcher_identity" ]
+}
+
+# Stay alive across identity-matched healthy holders. If one cycle ends, attach
+# to a verified successor. With no successor, report the wake that cycle durably
+# delivered, or fail loudly - never a clean empty completion that an adapter could
+# mistake for a no-op.
+# A stale beacon alone does not end the followed cycle: while the holder is alive
+# and the lock still names it under the same identity, it is a slow cycle, which
+# a started arm tolerates by waiting on its child, so this arm keeps following it.
+# Only once the holder is proven to make no progress for the stall bound, the
+# proof on which the watcher's own re-arm evicts a live holder, does it fail with
+# the typed stalled-holder line so its owner's retry replaces it.
+ATTACH_NEXT_SAMPLE=0
+attached_holder_proven_stalled() {  # <pid>
+  local rc=0
+  [ "$SECONDS" -ge "$ATTACH_NEXT_SAMPLE" ] || return 1
+  ATTACH_NEXT_SAMPLE=$(( SECONDS + PROGRESS_SAMPLE_EVERY ))
+  fm_progress_check "$STATE/.watchdog-progress" "$1" "$STALL_BOUND" "$BEAT" || rc=$?
+  [ "$rc" -eq 124 ]
+}
+
+attach_and_wait() {
+  local attached_pid=$1 age
+  while :; do
+    if healthy_watcher; then
+      if [ "$HEALTHY_PID" != "$attached_pid" ] || [ "$HEALTHY_IDENTITY" != "$cycle_watcher_identity" ]; then
+        cycle_log_append unknown unknown lock-replaced "attached:$HEALTHY_PID"
+        attached_pid=$HEALTHY_PID
+        cycle_begin "$attached_pid" attached "$HEALTHY_IDENTITY"
+        report_attached
+      fi
+      sleep "$ATTACH_POLL"
+      continue
+    fi
+    if attached_holder_live "$attached_pid"; then
+      age=$(fm_watcher_beacon_age "$STATE") && age="${age}s" || age=never
+      if ! attached_holder_proven_stalled "$attached_pid"; then
+        sleep "$ATTACH_POLL"
+        continue
+      fi
+      cycle_log_append unknown unknown attached-holder-stalled none
+      echo "watcher: FAILED - attached watcher pid=$attached_pid stalled (no CPU or beacon progress for ${STALL_BOUND}s; beacon $age)"
+      return 1
+    fi
+    if wait_for_healthy_successor || progressing_stale_holder; then
+      cycle_log_append unknown unknown attached-cycle-ended "attached:$HEALTHY_PID"
+      attached_pid=$HEALTHY_PID
+      cycle_begin "$attached_pid" attached "$HEALTHY_IDENTITY"
+      report_attached
+      continue
+    fi
+    if close_unobserved_cycle; then
+      cycle_log_append unknown unknown attached-delivered-wake none
+      return 0
+    fi
+    cycle_log_append unknown unknown attached-cycle-ended none
+    return 1
+  done
+}
+
+# shellcheck disable=SC2329 # Invoked indirectly by the signal traps below.
+handle_attached_signal() {
+  local signal=$1 rc=$2
+  trap - HUP TERM INT
+  cycle_log_append "$rc" "$signal" arm-interrupted none
+  exit "$rc"
+}
+
+trap 'handle_attached_signal HUP 129' HUP
+trap 'handle_attached_signal TERM 143' TERM
+trap 'handle_attached_signal INT 130' INT
+
+watch_output_has_wake() {
+  local out=$1
+  grep -Eq '^(signal:|stale:|check:|heartbeat($|:))' "$out" 2>/dev/null
+}
+
+watch_output_reason_type() {
+  local out=$1 line
+  line=$(grep -E '^(signal:|stale:|check:|heartbeat($|:))' "$out" 2>/dev/null | head -1 || true)
+  case "$line" in
+    signal:*) printf 'actionable-signal' ;;
+    stale:*) printf 'actionable-stale' ;;
+    check:*) printf 'actionable-check' ;;
+    heartbeat*) printf 'actionable-heartbeat' ;;
+    *) printf 'none' ;;
+  esac
+}
+
+print_watch_output() {
+  local out=$1
+  [ -s "$out" ] && cat "$out"
+}
+
+print_watch_output_without_singleton() {
+  local out=$1
+  [ -s "$out" ] || return 0
+  grep -Ev '^watcher: already running pid [0-9]+$' "$out" || true
+}
+
+handling_successor_generation() {
+  [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ] || return 0
+  fm_recovery_marker_snapshot "$STATE/.watcher-down" || return 1
+  case "$FM_RECOVERY_MARKER_TOKEN" in
+    pending:downtime:*|pending:handling:*|announced:downtime:*|announced:handling:*) printf '%s' "${FM_RECOVERY_MARKER_TOKEN##*:}" ;;
+    acked:*|'') ;;
+    *) return 1 ;;
+  esac
+}
+
+mode=arm
+handling_generation=
+handling_watcher_pid=
+take_over_arm_pid=
+case "${1:-}" in
+  ''|arm|--arm) mode=arm ;;
+  --restart) mode=restart ;;
+  --stop) mode=stop ;;
+  --take-over)
+    mode=take-over
+    take_over_arm_pid=${2:-}
+    case "$take_over_arm_pid" in ''|*[!0-9]*) echo "watcher: invalid take-over arm pid" >&2; exit 2 ;; esac
+    [ "$#" -eq 2 ] || { echo "watcher: unexpected take-over arguments" >&2; exit 2; }
+    ;;
+  --handling-delivered)
+    mode=handling-delivered
+    handling_generation=${2:-}
+    [ "${3:-}" = --watcher-pid ] || { echo "watcher: invalid handling delivery confirmation" >&2; exit 2; }
+    handling_watcher_pid=${4:-}
+    case "$handling_generation" in ''|*[!A-Za-z0-9._-]*) echo "watcher: invalid recovery generation" >&2; exit 2 ;; esac
+    case "$handling_watcher_pid" in ''|*[!0-9]*) echo "watcher: invalid successor watcher pid" >&2; exit 2 ;; esac
+    [ "$#" -eq 4 ] || { echo "watcher: unexpected handling delivery arguments" >&2; exit 2; }
+    ;;
+  *) echo "usage: $(basename "$0") [--restart | --stop | --take-over ARM_PID | --handling-delivered GENERATION --watcher-pid PID]" >&2; exit 2 ;;
+esac
+
+if [ "$mode" = handling-delivered ]; then
+  fm_pid_alive "$handling_watcher_pid" \
+    && fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$handling_watcher_pid" "$FM_HOME" \
+    && fm_recovery_marker_begin_handling "$STATE/.watcher-down" "$handling_generation"
+  exit $?
+fi
+
+# Home-scoped stop: only the watcher pid recorded in THIS home's lock. Waits
+# for it to actually exit, so a fresh watcher either takes a released lock or
+# reclaims a now-dead-pid stale lock instead of seeing the dying one as a live
+# holder and no-opping. Sets STOPPED_PID to the pid it stopped.
+STOPPED_PID=
+STOP_SUPERSEDED=0
+stop_home_watcher() {
+  local lock_pid i progress_rc=0
+  lock_pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
+  fm_pid_alive "$lock_pid" || return 0
+  if fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$lock_pid" "$FM_HOME"; then
+    # A watchdog request cannot stop a successor that acquired the lock after
+    # its sample, nor a holder that resumed progress while the arm was starting.
+    if [ -n "${FM_WATCH_STOP_PID:-}" ]; then
+      if [ "$lock_pid" != "$FM_WATCH_STOP_PID" ] \
+        || [ "$FM_WATCHER_MATCHED_IDENTITY" != "${FM_WATCH_STOP_IDENTITY:-}" ]; then
+        STOP_SUPERSEDED=1
+        return 0
+      fi
+      fm_progress_check "$STATE/.watchdog-progress" \
+        "$lock_pid" "${FM_WATCH_STOP_IDLE_SECS:-0}" "$BEAT" || progress_rc=$?
+      if [ "$progress_rc" -ne 124 ]; then
+        STOP_SUPERSEDED=1
+        return 0
+      fi
+    fi
+    kill -TERM "$lock_pid" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 50 ] && fm_pid_alive "$lock_pid"; do
+      sleep 0.1
+      i=$((i + 1))
+    done
+    STOPPED_PID=$lock_pid
+  elif ! clear_stale_recorded_watcher_lock; then
+    echo "watcher: FAILED - stale watcher recovery state could not be persisted" >&2
+    return 1
+  fi
+}
+
+if [ "$mode" = restart ]; then
+  stop_home_watcher || exit 1
+fi
+
+if [ "$mode" = stop ]; then
+  stop_home_watcher || exit 1
+  if [ -n "$STOPPED_PID" ] && fm_pid_alive "$STOPPED_PID"; then
+    echo "watcher: FAILED - pid=$STOPPED_PID did not stop"
+    exit 1
+  elif [ -n "$STOPPED_PID" ]; then
+    echo "watcher: stopped pid=$STOPPED_PID"
+  elif [ "$STOP_SUPERSEDED" -eq 1 ]; then
+    echo "watcher: retained - automatic stop proof superseded"
+  else
+    echo "watcher: none running"
+  fi
+  exit 0
+fi
+
+# Stop the watcher the named arm owns, by its locked identity, and wait for it
+# to exit (header, --take-over). Returns 3 after printing the reason that cycle
+# delivered before the stop landed, 0 once it stopped without delivering, and
+# 1 when it was not stopped (its handover state was unreadable, or it outlived
+# the stop), which leaves it to the plain attach below.
+take_over_cycle() {  # <watcher-pid> <identity>
+  local pid=$1 i owner_signal
+  cycle_begin "$pid" attached "$2"
+  fm_recovery_marker_handover_snapshot "$STATE/.watcher-down" || return 1
+  if attached_holder_live "$pid"; then
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
+  i=0
+  while [ "$i" -lt 50 ] && fm_pid_alive "$pid"; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if fm_pid_alive "$pid"; then
+    return 1
+  fi
+  if cycle_delivered_reason; then
+    cycle_log_append unknown unknown taken-over-delivered-wake none
+    printf '%s\n' "$DELIVERED_REASON"
+    return 3
+  fi
+  # Only the owner can wait on this watcher and distinguish our TERM from a
+  # self-exit that raced the stop. Give its post-wait ledger append a short bound.
+  i=0
+  owner_signal=
+  while [ "$i" -lt 50 ]; do
+    owner_signal=$(awk -F '\t' -v arm="$take_over_arm_pid" -v watcher="$pid" '
+      $1 == "arm_pid=" arm && $2 == "watcher_pid=" watcher { signal = $7 }
+      END { sub(/^signal=/, "", signal); print signal }
+    ' "$CYCLE_LOG" 2>/dev/null || true)
+    [ -z "$owner_signal" ] || break
+    sleep 0.02
+    i=$((i + 1))
+  done
+  if [ "$owner_signal" = TERM ]; then
+    fm_recovery_marker_handover_restore "$STATE/.watcher-down" \
+      "$FM_RECOVERY_HANDOVER_TOKEN" "$FM_RECOVERY_HANDOVER_SEQ" || true
+    cycle_log_append unknown unknown taken-over none
+  else
+    cycle_log_append unknown unknown taken-over-unconfirmed-stop none
+  fi
+  return 0
+}
+
+TAKEN_OVER=0
+if [ "$mode" = take-over ]; then
+  mode=arm
+  if healthy_watcher \
+    && [ "$(ps -o ppid= -p "$HEALTHY_PID" 2>/dev/null | tr -d ' ')" = "$take_over_arm_pid" ]; then
+    take_over_cycle "$HEALTHY_PID" "$HEALTHY_IDENTITY"
+    case $? in
+      0) TAKEN_OVER=1 ;;
+      3) exit 0 ;;
+    esac
+  fi
+fi
+
+# If a genuinely live+fresh watcher already holds the lock, do not start a second
+# one - attach to that cycle and wait until it ends so the harness notify fires
+# then, not as an immediate empty wake. (--restart skips this: it just stopped
+# this home's watcher and wants a fresh one.)
+# A live, identity-matched holder whose beacon exists (a holder still starting
+# has none yet and is left to the child below) is admitted after a fresh check
+# missed it: if the beacon became fresh between checks, promote through
+# healthy_watcher so the attach is verified healthy and clears the agy repair
+# budget; otherwise attach as stale-beacon unless it is proven to make no
+# progress for the stall bound, in which case the child below evicts it.
+progressing_stale_holder() {
+  local pid rc=0
+  [ -e "$BEAT" ] || return 1
+  pid=$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)
+  fm_pid_alive "$pid" || return 1
+  fm_watcher_lock_matches_pid "$STATE" "$WATCH" "$pid" "$FM_HOME" || return 1
+  if fm_watcher_beacon_fresh "$STATE" "$GRACE"; then
+    healthy_watcher
+    return $?
+  fi
+  fm_progress_check "$STATE/.watchdog-progress" "$pid" "$STALL_BOUND" "$BEAT" || rc=$?
+  [ "$rc" -ne 124 ] || return 1
+  HEALTHY_PID=$pid
+  HEALTHY_IDENTITY=$FM_WATCHER_MATCHED_IDENTITY
+  HEALTHY_ATTACH_VERIFIED=0
+}
+
+if [ "$mode" = arm ] && { healthy_watcher || progressing_stale_holder; }; then
+  cycle_mark_predecessor_successor "attached:$HEALTHY_PID"
+  cycle_begin "$HEALTHY_PID" attached "$HEALTHY_IDENTITY"
+  report_attached
+  attach_and_wait "$HEALTHY_PID"
+  exit $?
+fi
+
+# Start a watcher as a tracked child and confirm it before settling in. The child
+# stays our child for its whole life: we wait on it, so killing this arm (the
+# harness-tracked task) tears the watcher down too, and the watcher's eventual
+# wake exit propagates out so the harness re-notifies firstmate.
+child=
+child_out=
+cleanup_child() {
+  if [ -n "$child" ] && kill -0 "$child" 2>/dev/null; then
+    kill -TERM "$child" 2>/dev/null || true
+  fi
+  if [ -n "$child_out" ]; then
+    rm -f "$child_out" "$child_out.progress" 2>/dev/null || true
+  fi
+}
+
+# shellcheck disable=SC2329 # Invoked indirectly by the signal traps below.
+handle_arm_signal() {
+  local signal=$1 rc=$2
+  trap - HUP TERM INT
+  if [ -n "$child" ] && kill -0 "$child" 2>/dev/null; then
+    # A requested stop is honored at once, even while the child is still inside
+    # stale-lock reclaim. A child stopped before its cleanup trap leaves only
+    # dead-owner lock records (singleton, steal mutex, marker lock), and the
+    # next watcher's fm_lock_try_acquire reclaims them and publishes the
+    # downtime marker (docs/watcher-continuity.md "Grace, beacon, and stop
+    # signals").
+    kill -TERM "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+  fi
+  cycle_log_append "$rc" "$signal" arm-interrupted none
+  cleanup_child
+  exit "$rc"
+}
+
+trap 'handle_arm_signal HUP 129' HUP
+trap 'handle_arm_signal TERM 143' TERM
+trap 'handle_arm_signal INT 130' INT
+
+child_out=$(mktemp "$STATE/.watch-arm-output.XXXXXX") || {
+  arm_failed "watcher: FAILED - no live watcher with a fresh beacon"
+  exit 1
+}
+# date(1) exposes whole seconds. Keep the configured confirmation budget from
+# collapsing when startup begins just before the next second boundary.
+deadline=$(( $(date +%s) + CONFIRM_TIMEOUT + 1 ))
+if [ -n "${FM_WATCH_PREDECESSOR_ARM_PID:-}" ]; then
+  FM_WATCH_HANDLING_SUCCESSOR=1 "$WATCH" >"$child_out" &
+else
+  "$WATCH" >"$child_out" &
+fi
+child=$!
+cycle_begin "$child" started "$(fm_pid_identity "$child" 2>/dev/null || true)"
+fm_progress_check "$child_out.progress" "$child" "$START_NO_PROGRESS" \
+  "$child_out" "$BEAT" || true
+child_done=0
+
+owned_child_finished() {
+  local rc=$1 signal reason_type status
+  rm -f "$child_out.progress" 2>/dev/null || true
+  signal=$(cycle_signal_name "$rc")
+  if [ "$rc" -eq 0 ] && watch_output_has_wake "$child_out"; then
+    reason_type=$(watch_output_reason_type "$child_out")
+    cycle_log_append "$rc" "$signal" "$reason_type" none
+    print_watch_output "$child_out"
+    rm -f "$child_out" 2>/dev/null || true
+    child=
+    child_out=
+    return 0
+  fi
+
+  if [ "$rc" -eq 0 ]; then
+    if wait_for_healthy_successor || progressing_stale_holder; then
+      cycle_log_append "$rc" "$signal" unexpected-clean-exit "attached:$HEALTHY_PID"
+      cycle_mark_predecessor_successor "attached:$HEALTHY_PID"
+      report_attached
+      print_watch_output_without_singleton "$child_out"
+      rm -f "$child_out" 2>/dev/null || true
+      child=
+      child_out=
+      cycle_begin "$HEALTHY_PID" attached "$HEALTHY_IDENTITY"
+      attach_and_wait "$HEALTHY_PID"
+      return $?
+    fi
+    print_watch_output "$child_out"
+    rm -f "$child_out" 2>/dev/null || true
+    child=
+    child_out=
+    if close_unobserved_cycle; then
+      cycle_log_append "$rc" "$signal" clean-exit-delivered-wake none
+      return 0
+    fi
+    cycle_log_append "$rc" "$signal" unexpected-clean-exit none
+    return 1
+  fi
+
+  reason_type="nonzero-exit"
+  [ "$signal" = none ] || reason_type="signal-exit"
+  cycle_log_append "$rc" "$signal" "$reason_type" none
+  print_watch_output "$child_out"
+  if grep -q '^watcher: FAILED' "$child_out" 2>/dev/null; then
+    ARM_FAILURE_LINE=$(grep -m 1 '^watcher: FAILED' "$child_out")
+  else
+    arm_failed "watcher: FAILED - watcher cycle exited $rc without an actionable reason"
+  fi
+  rm -f "$child_out" 2>/dev/null || true
+  child=
+  child_out=
+  status=$rc
+  [ "$status" -gt 0 ] || status=1
+  return "$status"
+}
+
+# Verify the outcome: poll until this child is the confirmed healthy watcher, or
+# until some other watcher legitimately holds the singleton (a startup race), or
+# until the child gives up. Only then print the honest line.
+while :; do
+  if healthy_watcher; then
+    if [ "$HEALTHY_PID" = "$child" ]; then
+      if grep -q '^watcher: replaced stalled pid ' "$child_out" 2>/dev/null; then
+        # The child evicted a live holder proven to make no progress for the
+        # stall bound (bin/fm-watch.sh evict_stalled_holder). Ledger that as its own
+        # row - lock_before still names the evicted holder - then reopen this
+        # cycle so its ordinary close row follows as usual.
+        cycle_log_append 0 none stalled-holder-replaced "started:$child"
+        cycle_begin "$child" started "$HEALTHY_IDENTITY"
+      fi
+      cycle_refresh_lock_before
+      if ! handling_generation=$(handling_successor_generation); then
+        cleanup_child
+        wait "$child" 2>/dev/null || true
+        cycle_log_append 1 none handling-handoff-failed none
+        arm_failed "watcher: FAILED - established successor could not inspect handling state"
+        exit 1
+      fi
+      cycle_mark_predecessor_successor "started:$child"
+      [ "$TAKEN_OVER" -eq 0 ] || cycle_mark_predecessor_successor "started:$child" "$ARM_PID"
+      arm_started
+      if [ -n "$handling_generation" ]; then
+        echo "watcher: started pid=$child (beacon fresh) recovery-generation=$handling_generation"
+      else
+        echo "watcher: started pid=$child (beacon fresh)"
+      fi
+      wait "$child"
+      rc=$?
+      owned_child_finished "$rc"
+      exit $?
+    fi
+    # Another watcher won the singleton; our child stood down.
+    wait "$child"
+    rc=$?
+    owned_child_finished "$rc"
+    exit $?
+  fi
+  if [ "$child_done" -eq 0 ] && ! kill -0 "$child" 2>/dev/null; then
+    wait "$child"
+    rc=$?
+    child_done=1
+    owned_child_finished "$rc"
+    exit $?
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    progress_rc=0
+    fm_progress_check "$child_out.progress" "$child" "$START_NO_PROGRESS" \
+      "$child_out" "$BEAT" || progress_rc=$?
+    [ "$progress_rc" -ne 124 ] || break
+    deadline=$(( $(date +%s) + 1 ))
+  fi
+  sleep 0.2
+done
+
+trap - HUP TERM INT
+print_watch_output "$child_out"
+cleanup_child
+wait "$child" 2>/dev/null
+rc=$?
+cycle_log_append "$rc" "$(cycle_signal_name "$rc")" confirmation-no-progress none
+arm_failed "watcher: FAILED - no live watcher with a fresh beacon"
+exit 1

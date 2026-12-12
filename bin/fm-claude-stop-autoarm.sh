@@ -1,0 +1,734 @@
+#!/usr/bin/env bash
+# Claude Stop/StopFailure-owned watcher auto-arm (asyncRewake hook).
+#
+# Registered in tracked .claude/settings.json as a Stop command hook AND as a
+# StopFailure command hook, each with "asyncRewake": true and an explicit
+# multi-hour timeout. Claude Code fires it in the background on EVERY Stop of
+# a Claude primary session, and on EVERY StopFailure (the API-error turn end
+# that skips the entire Stop phase), with no deduplication across firings. The
+# StopFailure registration is what re-arms watcher continuity after an
+# error-ended turn: Claude 2.1.317 honors the same asyncRewake/exit-2 rewake
+# semantics on StopFailure as on Stop (docs/verification/supervision.md), so
+# the same script covers both turn ends. It owns routine tokenless watcher
+# continuity for Claude primaries (main home and marked secondmate homes):
+#
+#   - Scope: only a genuine primary checkout (plain checkout or validly marked
+#     secondmate home) with AGENTS.md, bin/, and the effective state dir - the
+#     exact fm-turnend-guard.sh scope. Child crew/scout worktrees stay inert.
+#   - Identity: only when THIS session holds state/.lock, as
+#     bin/fm-claude-fast-lock-lib.sh decides it under the bin/fm-session-lock-lib.sh
+#     policy (and that library itself when the fast one is unreadable): the recorded pid is a harness
+#     ancestor, or a live lock was recorded under this same trusted Claude
+#     session id (which is what keeps a background session arming after its
+#     transient helper chain is recycled).
+#     When an existing numeric owner fails the shared harness-liveness predicate,
+#     the hook delegates guarded recovery to bin/fm-lock.sh and then re-verifies
+#     ownership. A live owner, missing lock, malformed lock, or unresolved
+#     ancestry remains inert, so a competing session never arms or rewakes.
+#   - AFK: while state/.afk exists the away daemon owns the watcher and triage;
+#     this hook exits 0 and NEVER rewakes the primary (checked again at
+#     translation time so a mid-cycle AFK transition is honored).
+#   - Need: arms only while the home needs supervision, as
+#     bin/fm-supervision-lib.sh defines it; an idle home exits 0.
+#   - Single-flight: Claude does not dedupe async hooks, so exactly one
+#     GENERATION owner arms per event epoch: the epoch ledger's monotonic
+#     sequence is the claim generation, every firing defers (exit 0) to a live
+#     open claim, and a stuck, dead, identity-mismatched, or finished claim -
+#     or one an earlier Claude session took, as the Stop payload's session_id
+#     tells - is superseded by taking the next generation instead of being
+#     unlocked or revoked. No mutex is ever held across arming or output - the owner lock
+#     is a micro-mutex for ledger updates and re-emit delivery decisions -
+#     and a superseded owner goes completely silent: ownership is re-verified
+#     before every arm invocation, episode-state mutation, ledger write, and
+#     continuation (fm_autoarm_claim_open/fm_autoarm_claim_next in
+#     bin/fm-wake-lib.sh own the contract, including the legacy shim for a
+#     pre-generation lock).
+#   - Foreground arm: the owner runs bin/fm-watch-arm.sh as a tracked child it
+#     waits on inside this hook-owned process tree (never a fire-and-forget
+#     shell &); Claude owns the process group, so its timeout/session teardown
+#     kills arm and watcher together, and the hook TERMs the arm with itself.
+#     HUP, TERM, and INT are translated through the ordinary durable failure
+#     handoff instead of leaving the generation frozen at arming. Claude does
+#     not deliver the exit 2 of a hook it terminated at the configured timeout
+#     as a rewake (measured on Claude Code 2.1.278 and 2.1.281,
+#     docs/verification/supervision.md), so a park that outlives that timeout
+#     records the failure durably without waking an idle primary; nothing here
+#     shortens a quiet park, because no-change heartbeats are absorbed without
+#     closing the arm.
+#   - Handling successor: Pi, omp, and OpenCode start the next arm before they
+#     deliver an actionable wake, so the fleet stays covered while the model
+#     handles it. After an actionable close, including an attached peer cycle
+#     that ended, this hook starts one successor bin/fm-watch-arm.sh with the
+#     closed arm's pid as FM_WATCH_PREDECESSOR_ARM_PID, the same handoff the
+#     Pi extension passes for its closed arm child, so the arm starts a
+#     handling-successor watcher and links the lifecycle ledger. A child of
+#     this hook cannot outlive the exit-2 rewake, so the successor is launched
+#     the one way a process survives a Claude hook: nohup, stdio detached, in
+#     its own process group (the shape bin/fm-startup-network.sh uses;
+#     docs/verification/supervision.md records the survival check). The hook
+#     waits for the successor's one status line, adds one banner line when no
+#     live watcher was confirmed, and never withholds the wake for it; the
+#     next Stop's foreground arm attaches to that live cycle. The supervision
+#     host owns its own successors, so its path is unchanged.
+#   - Supervision host: a home that runs it (by default on this Claude
+#     primary; docs/configuration.md "Supervision host" owns the gate and its
+#     opt-out) runs bin/fm-supervision-host.sh in the arm's place, bound
+#     to this generation.
+#     To this hook it is an arm that also takes away-posture wakes itself and
+#     ends its own park before the hook timeout with a "supervision-host:"
+#     line, which is actionable here like a wake line; its rewake banner
+#     carries every "supervision-host:" line the host printed, in order, while
+#     its wake lines keep the arm's eight-line cap. A "supervision-host stood
+#     down:" close exits 0 silently; docs/supervision-host.md owns host-close
+#     retry and failed-hand-back classification. On a home that opted out
+#     nothing below changes.
+#   - Translation: while supervision is still needed and AFK remains inactive,
+#     an actionable arm close (signal:/stale:/check:/heartbeat) prints one
+#     rewake banner to stderr and exits 2, which wakes Claude even while idle
+#     ("Stop hook feedback"). The irrevocable commit point is the EXIT STATUS:
+#     the harness delivers the collected stderr only on exit 2, so an owned
+#     terminal commit decides the exit. Markerless outcomes commit with the
+#     ledger write; the failure notice additionally requires its marker write.
+#     A refused generation exits 0 silently even after printing.
+#   - Failure handling: docs/watcher-continuity.md "Claude arm failures" owns
+#     direct-arm close classification and retries; docs/supervision-host.md owns
+#     host closes. docs/turnend-guard.md owns failure-episode notices and the
+#     attended fail-open boundary.
+#   - StopFailure storm bound: an error-ended turn can precede another error
+#     end when the API is still down, and no Stop phase runs to charge the
+#     guard's block budget, so every StopFailure-triggered exit-2
+#     continuation (actionable rewake, failure notice, suppressed failure
+#     retry, or interruption recovery) would otherwise chain
+#     error -> continuation -> error at full speed. Each one is therefore paced
+#     to one per FM_CLAUDE_STOPFAILURE_REWAKE_COOLDOWN window (default 300s),
+#     recorded by state/.claude-autoarm-stopfailure-rewake at its committed
+#     write: a firing inside the window holds its open claim, waits out the
+#     remainder, and only then commits and delivers - unless AFK appeared or
+#     the supervision need vanished meanwhile, which ends it silently exactly
+#     as those gates do before the arm. Otherwise the continuation is
+#     delayed, never dropped, because after an error end it is the only thing
+#     that guarantees another hook firing; a newer generation that supersedes
+#     the waiting claim owns continuity instead.
+#
+# The epoch ledger state/.claude-autoarm-epoch records the latest claim
+# generation and outcome, and binds rewake outcomes to the session-lock pid and
+# watcher recovery generation, so the synchronous Stop guard
+# (bin/fm-turnend-guard.sh --claude) can allow a stop whose recovery this hook
+# already owns, instead of forcing a duplicate continuation for the same event
+# epoch. The failure marker
+# state/.claude-autoarm-failure-notified deduplicates the last-resort notice,
+# and state/.claude-autoarm-failure-alarmed bounds the attended fail-open and
+# suppresses any later automatic continuation in that unresolved episode.
+# docs/watcher-continuity.md's "Who presents queued wakes between turns" section
+# owns rewake refusal and its best-effort ledger trace.
+#
+# In hook mode it never blocks the Stop decision itself or prints to stdout:
+# exit 0 is silent, and exit 2 carries the rewake banner on stderr.
+# On any uncertainty such as unresolvable ancestry, malformed lock state, or
+# lock contention, it exits 0 and leaves continuity to the synchronous guard and
+# the model.
+#
+# The Stop hook passes no arguments, so any argument means a manual run: -h or
+# --help prints usage and an unknown argument is refused, both before anything
+# is sourced, read, or armed. A park started from a model's tool call would be
+# owned by that short-lived process and leave supervision down once it exits.
+set -u
+
+usage() {
+  cat <<'EOF'
+Usage: fm-claude-stop-autoarm.sh
+
+Claude Stop and StopFailure hook registered in .claude/settings.json; not
+for manual use. It reads the hook payload on stdin and, in a primary home
+that needs supervision, arms the watcher or supervision host for this
+session. Exit 0 is silent; exit 2 carries a rewake banner on stderr.
+EOF
+}
+
+if [ "$#" -gt 0 ]; then
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
+STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+OWNER_LOCK="$STATE/.claude-autoarm.lock"
+FAILURE_NOTICE="$STATE/.claude-autoarm-failure-notified"
+FAILURE_ALARM="$STATE/.claude-autoarm-failure-alarmed"
+# The main presentation hold this Stop's turn left, read before any library load
+# or gate: this async firing can start late, and its release below clears only
+# this hold, never one a newer turn's drain wrote meanwhile (bin/fm-wake-lib.sh).
+MAIN_HOLD_AT_STOP=$(cat "$STATE/.main-eligible-rows.held" 2>/dev/null || true)
+# Mtime of the last committed StopFailure-triggered exit-2 continuation; paces
+# chained error -> continuation -> error cycles (header "StopFailure storm
+# bound").
+STOPFAIL_REWAKE_MARKER="$STATE/.claude-autoarm-stopfailure-rewake"
+STOPFAIL_REWAKE_COOLDOWN=${FM_CLAUDE_STOPFAILURE_REWAKE_COOLDOWN:-300}
+case "$STOPFAIL_REWAKE_COOLDOWN" in ''|*[!0-9]*) STOPFAIL_REWAKE_COOLDOWN=300 ;; esac
+STOPFAIL_REWAKE_COOLDOWN=$((10#$STOPFAIL_REWAKE_COOLDOWN))
+AUTOARM_ATTEMPTS=${FM_CLAUDE_AUTOARM_ATTEMPTS:-2}
+case "$AUTOARM_ATTEMPTS" in
+  1|2|3) : ;;
+  *) AUTOARM_ATTEMPTS=2 ;;
+esac
+
+# shellcheck source=bin/fm-hook-host-lib.sh
+. "$SCRIPT_DIR/fm-hook-host-lib.sh"
+if fm_is_non_supervisor_session; then
+  [ -t 0 ] || cat >/dev/null 2>&1 || true
+  exit 0
+fi
+# shellcheck source=bin/fm-primary-scope-lib.sh
+. "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+# shellcheck source=bin/fm-supervision-lib.sh
+. "$SCRIPT_DIR/fm-supervision-lib.sh"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
+if [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then
+  # shellcheck source=bin/fm-claude-fast-lock-lib.sh
+  . "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh"
+else
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fm_claude_fast_owned_by_self() { fm_session_lock_owned_by_self "$@"; }
+  fm_claude_fast_pid_alive() { fm_harness_pid_alive "$@"; }
+fi
+# shellcheck source=bin/fm-supervision-engine-lib.sh
+. "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
+
+# The watcher's progress beats do not change the terminal wait's POLL-second
+# allowance. fm_poll_derived_grace (bin/fm-wake-lib.sh) is the single owner of
+# max(300, poll+60); see docs/turnend-guard.md "Guard grace and the poll cadence".
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
+
+# Consume the Stop payload once. The decisions below are state-based; the
+# payload is read so a slow writer can never wedge on a full pipe, and its host
+# is inspected before anything else runs. The hook event name distinguishes a
+# StopFailure firing (the API-error turn end) from an ordinary Stop; an absent
+# or unreadable name behaves as Stop everywhere below.
+PAYLOAD=$(cat 2>/dev/null || true)
+HOOK_EVENT_NAME=$(printf '%s' "$PAYLOAD" | jq -r '.hook_event_name // empty' 2>/dev/null || true)
+
+# Cursor loads the tracked Claude settings too. Cursor has no asyncRewake, so if
+# a future Cursor build starts firing the Claude-shaped Stop entry, this arm
+# would run SYNCHRONOUSLY inside Cursor's stop step and hold that turn open for
+# the declared multi-hour timeout - the exact wedge grok 1.0.0 produced
+# (docs/turnend-guard.md "Harness integrations"). Cursor's own park adapter owns
+# its turn boundary, so stand down on a Cursor-delivered payload.
+fm_hook_payload_is_foreign_host "$PAYLOAD" && exit 0
+
+# pi-code (Pi's Claude-hook compatibility extension) also loads the tracked
+# Claude settings and has no asyncRewake, so it awaits every Stop hook and this
+# arm would run SYNCHRONOUSLY inside Pi's turn end, holding that turn open for
+# the declared multi-hour timeout - the same wedge as Cursor above (issue
+# #3343). Pi's own native extensions own Pi supervision, so stand down on a
+# pi-code-delivered payload. The signal is again the PAYLOAD, not the
+# environment: pi-code stamps every hook payload's transcript_path with Pi's
+# own session file under .pi/, which a Claude transcript path never contains.
+# Fail direction matches the guard above: no payload, no jq, or no
+# transcript_path means the hook RUNS.
+if [ -n "$PAYLOAD" ] && command -v jq >/dev/null 2>&1; then
+  printf '%s' "$PAYLOAD" | jq -e '(.transcript_path // "") | type == "string" and contains("/.pi/")' >/dev/null 2>&1 && exit 0
+fi
+
+# --- scope: genuine primary checkout only -----------------------------------
+fm_supervisor_hook_active "$FM_ROOT" "$FM_HOME" "$STATE" || exit 0
+
+# --- identity: only the lock-owning session's hooks may arm ------------------
+# A prior session may have died after leaving its numeric harness pid in .lock.
+# Use the shared liveness predicate to recognize only that stale-owner case.
+# Defer the mutating claim until after the unchanged AFK and need gates, so an
+# idle or away home remains byte-for-byte inert. Missing or malformed locks are
+# uncertainty rather than stale-owner evidence and remain inert.
+RECOVER_SESSION_LOCK=0
+if ! fm_claude_fast_owned_by_self "$STATE"; then
+  LOCK_PID=$(cat "$STATE/.lock" 2>/dev/null || true)
+  case "$LOCK_PID" in
+    ''|*[!0-9]*) exit 0 ;;
+  esac
+  fm_claude_fast_pid_alive "$LOCK_PID" && exit 0
+  RECOVER_SESSION_LOCK=1
+fi
+
+# --- AFK: the away daemon owns the watcher and triage; never rewake ----------
+[ -e "$STATE/.afk" ] && exit 0
+
+# --- need: whatever bin/fm-supervision-lib.sh counts as supervision need ------
+need_supervision() {
+  fm_supervision_needed "$STATE" "$GRACE"
+}
+need_supervision || exit 0
+
+# --- stale session-lock recovery ---------------------------------------------
+# Delegate the claim to fm-lock.sh so its live-owner refusal and write semantics
+# remain the single acquisition owner, then re-verify current-session identity
+# before touching any auto-arm state.
+if [ "$RECOVER_SESSION_LOCK" -eq 1 ]; then
+  "$SCRIPT_DIR/fm-lock.sh" >/dev/null 2>&1 || exit 0
+  fm_claude_fast_owned_by_self "$STATE" || exit 0
+fi
+
+# This Stop ends the owning session's main turn, so rows that turn presented
+# are no longer held by it, even when this firing defers to an open claim below.
+fm_wake_main_presentation_release "$MAIN_HOLD_AT_STOP" 2>/dev/null || true
+
+# --- single-flight generation claim --------------------------------------------
+# Claude runs one background process per firing with no dedupe. Exactly one
+# generation owner arms and translates per event epoch: every firing defers to
+# a live open claim, and a stuck, dead, identity-mismatched, or finished claim
+# is superseded by taking the next generation (fm_autoarm_claim_open and
+# fm_autoarm_claim_next in bin/fm-wake-lib.sh own the contract). No mutex is
+# held past this point. A micro-mutex contention with a bare hold is another
+# participant's short ledger section and the next Stop firing simply retries,
+# while a role-carrying hold is a legacy lock-holding claim from a
+# pre-generation build (or the guard's own terminal-check), which the legacy
+# shim defers to while genuinely deciding and reclaims once when proven
+# abandoned.
+# The payload's session_id names the Claude session this firing belongs to,
+# which is the session Claude delivers its exit-2 rewake to, so a claim an
+# earlier session took stops deferring this one (fm_autoarm_claim_open). No
+# payload, no jq, or an id the ledger cannot carry means no session, which
+# keeps the claim's previous behavior.
+HOOK_SESSION=
+if [ -n "$PAYLOAD" ] && command -v jq >/dev/null 2>&1; then
+  HOOK_SESSION=$(printf '%s' "$PAYLOAD" | jq -r '.session_id // empty | strings' 2>/dev/null || true)
+fi
+case "$HOOK_SESSION" in
+  *[!A-Za-z0-9._-]*) HOOK_SESSION= ;;
+esac
+fm_autoarm_claim_open "$STATE" "$GRACE" "$HOOK_SESSION" && exit 0
+fm_autoarm_claim_next "$STATE" "$GRACE" "$HOOK_SESSION"
+CLAIM_RC=$?
+if [ "$CLAIM_RC" -ne 0 ]; then
+  [ "$CLAIM_RC" -eq 2 ] && exit 0
+  ROLE=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
+  [ -n "$ROLE" ] || exit 0
+  fm_autoarm_release_abandoned "$STATE" "$GRACE" || exit 0
+  fm_autoarm_claim_next "$STATE" "$GRACE" "$HOOK_SESSION" || exit 0
+fi
+MY_GEN=$FM_AUTOARM_MY_GEN
+[ -n "$MY_GEN" ] || exit 0
+
+# Commit <outcome> (optionally with the once-per-episode notice marker) for
+# this generation. Success means this generation's translation WINS and the
+# caller exits 2 unconditionally. Markerless outcomes commit with the owned
+# ledger write; a notice wins only when its following marker write succeeds in
+# the same hold. Failure means refused or unverifiable: the caller goes silent
+# (cleanup, exit 0) - the harness discards the collected stderr on exit 0, so
+# even an already-printed banner is never delivered by a losing generation.
+HELD_CLOSE_RECOVERY=
+autoarm_commit() {  # <outcome> [marker-file]
+  local outcome=$1 marker=${2:-} session_pid recovery main_rows
+  HELD_CLOSE_RECOVERY=
+  stopfailure_pace
+  if [ "$outcome" = rewake ]; then
+    fm_claude_fast_owned_by_self "$STATE" || return 2
+    session_pid=$(sed -n '1p' "$STATE/.lock" 2>/dev/null || true)
+    fm_recovery_marker_snapshot "$STATE/.watcher-down" || return 2
+    case "$FM_RECOVERY_MARKER_TOKEN" in
+      pending:downtime:*|announced:downtime:*) recovery=${FM_RECOVERY_MARKER_TOKEN##*:} ;;
+      pending:handling:*|announced:handling:*)
+        # A shared recovery phase is not a delivery receipt for this host's
+        # close: a branch drain can enter handling with main's wake still
+        # queued. The close stays owed while main has a queued row no
+        # presentation hold covers (fm_wake_main_unpresented). While the turn
+        # that presented every row still holds them and a healthy watcher
+        # stays live, a rewake would duplicate the close; with no healthy
+        # watcher, refusing could end in a blind stop, so the close commits
+        # even for a cycle boundary after an empty-queue drain.
+        [ "$HOST_MODE" -eq 1 ] || return 2
+        if ! fm_wake_main_unpresented \
+          && fm_watcher_healthy "$STATE" "$SCRIPT_DIR/fm-watch.sh" "$GRACE" "$FM_HOME"; then
+          if [ -e "$STATE/.main-eligible-rows.held" ] \
+            && main_rows=$(fm_wake_main_rows) && [ -n "$main_rows" ]; then
+            HELD_CLOSE_RECOVERY=${FM_RECOVERY_MARKER_TOKEN##*:}
+          fi
+          return 2
+        fi
+        recovery=${FM_RECOVERY_MARKER_TOKEN##*:}
+        ;;
+      *) return 2 ;;
+    esac
+    fm_autoarm_write_owned "$STATE" "$MY_GEN" "$outcome" "$marker" "$session_pid" "$recovery" || return
+  elif [ -n "$marker" ]; then
+    fm_autoarm_write_owned "$STATE" "$MY_GEN" "$outcome" "$marker" || return
+  else
+    fm_autoarm_write_owned "$STATE" "$MY_GEN" "$outcome" || return
+  fi
+  stopfailure_paced
+}
+
+# Best-effort ownership-checked record for exit-0 paths, where supersession
+# changes nothing about the action taken.
+autoarm_record() {  # <outcome>
+  local recovery=
+  [ "$1" != refused ] || recovery=$HELD_CLOSE_RECOVERY
+  fm_autoarm_write_owned "$STATE" "$MY_GEN" "$1" "" "" "$recovery" >/dev/null 2>&1 || true
+}
+
+# Before a StopFailure-triggered commit that delivers an exit-2 continuation,
+# wait out whatever remains of the previous one's cooldown, and record the
+# committed one so the next is paced in turn (header "StopFailure storm
+# bound"). A Stop firing is never paced. The wait is interruptible so the
+# signal traps still run promptly, and a firing that waited goes silent when
+# AFK appeared or the supervision need vanished meanwhile.
+stopfailure_pace() {
+  local m remaining
+  [ "$HOOK_EVENT_NAME" = StopFailure ] || return 0
+  m=$(fm_path_mtime "$STOPFAIL_REWAKE_MARKER" 2>/dev/null || true)
+  [ -n "$m" ] || return 0
+  remaining=$(( m + STOPFAIL_REWAKE_COOLDOWN - $(date +%s) ))
+  [ "$remaining" -gt 0 ] || return 0
+  sleep "$remaining" &
+  wait "$!" 2>/dev/null || true
+  if [ -e "$STATE/.afk" ]; then
+    autoarm_record afk
+  elif ! need_supervision; then
+    autoarm_record clean
+  else
+    return 0
+  fi
+  [ -z "${OUT:-}" ] || rm -f "$OUT" 2>/dev/null || true
+  exit 0
+}
+
+stopfailure_paced() {
+  [ "$HOOK_EVENT_NAME" = StopFailure ] || return 0
+  : > "$STOPFAIL_REWAKE_MARKER" 2>/dev/null || true
+}
+
+# Claude terminates the complete async-hook process tree when the configured
+# hook timeout expires. The arm is intentionally allowed to follow a healthy
+# watcher until its next wake, so that wait cannot be shortened without adding
+# artificial turns. Translate a host interruption through the ordinary durable
+# failure protocol instead: the winning generation records a terminal outcome,
+# creates the episode marker, and exits 2 so Claude delivers a recovery turn -
+# except after Claude's own timeout kill, whose exit 2 is dropped (header).
+# A superseded generation remains silent, and an episode whose attended
+# fail-open was already consumed must not restart automatic continuation.
+# shellcheck disable=SC2329 # Invoked indirectly by the signal traps below.
+handle_autoarm_signal() {
+  local signal=$1
+  trap - HUP TERM INT
+  if [ -n "${ARM_PID:-}" ]; then
+    kill -TERM "$ARM_PID" 2>/dev/null || true
+    wait "$ARM_PID" 2>/dev/null || true
+  fi
+  [ -z "${OUT:-}" ] || rm -f "$OUT" 2>/dev/null || true
+  if [ -e "$FAILURE_ALARM" ]; then
+    autoarm_record failed-suppressed
+    exit 0
+  fi
+  if [ ! -e "$FAILURE_NOTICE" ]; then
+    printf 'firstmate watcher auto-arm INTERRUPTED by %s - the Stop-owned automatic supervision mechanism did not reach a terminal watcher outcome.\n' "$signal" >&2
+    printf 'Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.\n' >&2
+    autoarm_commit failed "$FAILURE_NOTICE" && exit 2
+    exit 0
+  fi
+  autoarm_commit failed-suppressed && exit 2
+  exit 0
+}
+
+trap 'handle_autoarm_signal HUP' HUP
+trap 'handle_autoarm_signal TERM' TERM
+trap 'handle_autoarm_signal INT' INT
+
+# X mode cadence: source the generated config so an X instance polls at its
+# 30s cadence (fm-bootstrap.sh x_mode_setup contract).
+# shellcheck source=/dev/null
+[ -f "$CONFIG/x-mode.env" ] && . "$CONFIG/x-mode.env"
+
+# --- foreground the real arm wrapper ------------------------------------------
+# The arm is a tracked child this hook waits on, never a fire-and-forget shell
+# & whose child would be reaped when the hook returned: this hook process tree
+# is the harness-owned lifecycle. The arm forks the watcher as its own tracked
+# child exactly as it does for the model-driven background-task path, and
+# propagates the wake reason on close. Holding the arm's pid lets the signal
+# handler TERM it with the hook and lets the handling successor below name it
+# as the predecessor whose cycle just closed.
+# Every non-actionable close is checked against the same identity-matched live
+# watcher and fresh-beacon predicate used by the turn-end guard before it is
+# retried or translated into an operator-visible failure.
+ARM_PID=
+CLOSED_ARM_PID=
+run_arm() {  # <output file, or empty for none>
+  if [ -n "$1" ]; then
+    FM_GUARD_GRACE="$GRACE" "$SCRIPT_DIR/fm-watch-arm.sh" >"$1" 2>&1 &
+  else
+    FM_GUARD_GRACE="$GRACE" "$SCRIPT_DIR/fm-watch-arm.sh" >/dev/null 2>&1 &
+  fi
+  ARM_PID=$!
+  wait "$ARM_PID" || true
+  CLOSED_ARM_PID=$ARM_PID
+  ARM_PID=
+}
+
+# --- handling successor --------------------------------------------------------
+# Start the next arm before the rewake delivers the wake, as the Pi, omp, and
+# OpenCode adapters do from their child-close handlers, so a watcher covers the
+# handling turn instead of the home waiting uncovered for the next Stop. The
+# successor receives the closed arm's pid as FM_WATCH_PREDECESSOR_ARM_PID; it
+# must outlive this hook's exit, so it is detached three ways: nohup, stdio
+# away from the hook's pipes, and its own process group. Its one status line
+# is awaited within the arm's own confirmation window plus slack, a notice
+# window only: past it the wake is not held, the banner says the successor is
+# still starting, and the successor keeps running untouched (the arm owns
+# startup no-progress detection). A later startup failure reaches the durable
+# wake queue through the arm's FM_WATCH_LATE_FAILURE_MARK (bin/fm-watch-arm.sh
+# header). Sets SUCCESSOR_NOTE to the banner line for a successor that failed
+# or is still starting.
+SUCCESSOR_NOTE=
+start_handling_successor() {  # <closed-arm-pid>
+  local out mark pid deadline budget line queued='' monitor_was_on=0
+  budget=${FM_ARM_CONFIRM_TIMEOUT:-30}
+  case "$budget" in ''|*[!0-9]*) budget=30 ;; esac
+  if ! out=$(mktemp "$STATE/.claude-autoarm-successor.XXXXXX"); then
+    SUCCESSOR_NOTE='The handling successor did not confirm a live watcher (its output file could not be created); this handling turn runs uncovered until the next turn end re-arms.'
+    return 1
+  fi
+  mark="$out.unattended"
+  case $- in *m*) monitor_was_on=1 ;; esac
+  set -m 2>/dev/null || true
+  FM_WATCH_LATE_FAILURE_MARK=$mark FM_WATCH_PREDECESSOR_ARM_PID=$1 FM_GUARD_GRACE="$GRACE" \
+    nohup "$SCRIPT_DIR/fm-watch-arm.sh" >"$out" 2>&1 </dev/null &
+  pid=$!
+  [ "$monitor_was_on" -eq 1 ] || set +m 2>/dev/null || true
+  deadline=$(( $(date +%s) + budget + 2 ))
+  while :; do
+    if grep -Eq '^watcher: (started|attached) pid=[0-9]+' "$out" 2>/dev/null; then
+      rm -f "$out" 2>/dev/null || true
+      return 0
+    fi
+    grep -q '^watcher: FAILED' "$out" 2>/dev/null && break
+    if ! fm_pid_alive "$pid"; then
+      if grep -Eq '^watcher: (started|attached) pid=[0-9]+' "$out" 2>/dev/null; then
+        rm -f "$out" 2>/dev/null || true
+        return 0
+      fi
+      break
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      : > "$mark" 2>/dev/null || true
+      if grep -Eq '^watcher: (started|attached) pid=[0-9]+' "$out" 2>/dev/null; then
+        rm -f "$out" "$mark" 2>/dev/null || true
+        return 0
+      fi
+      if grep -q '^watcher: FAILED' "$out" 2>/dev/null; then
+        rm "$mark" 2>/dev/null || queued=' and was also queued as a wake'
+        break
+      fi
+      rm -f "$out" 2>/dev/null || true
+      SUCCESSOR_NOTE="The handling successor pid=$pid is still starting; this wake is not held for it, and it keeps running to report its own result."
+      return 0
+    fi
+    sleep 0.2
+  done
+  line=$(grep '^watcher: FAILED' "$out" 2>/dev/null | head -n 1 || true)
+  rm -f "$out" 2>/dev/null || true
+  [ -z "$line" ] || line=" ($line)"
+  SUCCESSOR_NOTE="The handling successor pid=$pid did not confirm a live watcher$line$queued; this handling turn runs uncovered until the next turn end re-arms."
+  return 1
+}
+
+OUT=
+ACTIONABLE=0
+HEALTHY=0
+HOST_MODE=0
+HOST_RC=0
+ACTIONABLE_RE='^(signal:|stale:|check:|heartbeat($|:))'
+# The home gate's owner decides (docs/configuration.md "Supervision host").
+if fm_supervision_host_enabled "$CONFIG" claude; then
+  HOST_MODE=1
+  ACTIONABLE_RE='^(signal:|stale:|check:|heartbeat($|:)|supervision-host:)'
+fi
+
+# A host close refused while main held its queued rows is owed once the hold
+# ends. Claim publication consumes that refusal's episode-bound receipt under
+# the ownership mutex. Only that receipt permits early redelivery: a missing
+# or refused acknowledgement alone must not create an unbounded rewake loop.
+if [ "$HOST_MODE" -eq 1 ] && [ ! -e "$FAILURE_ALARM" ] \
+  && [ -n "$FM_AUTOARM_PREVIOUS_REFUSED_RECOVERY" ] \
+  && fm_autoarm_still_owner "$STATE" "$MY_GEN" \
+  && fm_recovery_marker_read "$STATE/.watcher-down" \
+  && [[ "$FM_RECOVERY_MARKER_TOKEN" == pending:handling:* || "$FM_RECOVERY_MARKER_TOKEN" == announced:handling:* ]] \
+  && [ "${FM_RECOVERY_MARKER_TOKEN##*:}" = "$FM_AUTOARM_PREVIOUS_REFUSED_RECOVERY" ] \
+  && fm_wake_main_unpresented && autoarm_commit rewake; then
+  {
+    printf 'firstmate watcher wake - queued wake rows were presented to a turn that ended without acknowledging them, so they need a handling turn now.\n'
+    printf 'Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption leaves the wake durable for idempotent re-handling. This Stop hook owns watcher continuity: when the handling turn ends, the next needed cycle arms automatically - do NOT run bin/fm-watch-arm.sh after an ordinary wake.\n'
+  } >&2
+  exit 2
+fi
+attempt=0
+while [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ]; do
+  # A superseded owner must not start or attach another watcher or mutate any
+  # watcher/wake state: re-verify generation ownership before every arm
+  # invocation, first attempt and retries alike.
+  if ! fm_autoarm_still_owner "$STATE" "$MY_GEN"; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 0
+  fi
+  attempt=$((attempt + 1))
+  OUT=$(mktemp "$STATE/.claude-autoarm-output.XXXXXX") || OUT=
+  if [ "$HOST_MODE" -eq 1 ]; then
+    HOST_RC=0
+    FM_SUPERVISION_HOST_AUTOARM_GEN=$MY_GEN FM_SUPERVISION_HOST_OWNER_PID=$$ \
+      FM_SUPERVISION_HOST_PRIMARY=claude FM_GUARD_GRACE="$GRACE" \
+      "$SCRIPT_DIR/fm-supervision-host.sh" park >"${OUT:-/dev/null}" 2>&1 || HOST_RC=$?
+  else
+    run_arm "$OUT"
+  fi
+
+  # AFK may have appeared mid-cycle: the daemon owns triage now, so suppress
+  # every subsequent classification and handoff.
+  if [ -e "$STATE/.afk" ]; then
+    autoarm_record afk
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 0
+  fi
+
+  ACTIONABLE=0
+  if [ -n "$OUT" ]; then
+    grep -Eq "$ACTIONABLE_RE" "$OUT" 2>/dev/null && ACTIONABLE=1
+  fi
+  [ "$ACTIONABLE" -eq 1 ] && break
+  if [ "$HOST_MODE" -eq 1 ]; then
+    # The host stood down because this session or generation no longer owns
+    # supervision: whoever does owns continuity now.
+    if [ -n "$OUT" ] && grep -q '^supervision-host stood down:' "$OUT" 2>/dev/null; then
+      autoarm_record clean
+      rm -f "$OUT" 2>/dev/null || true
+      exit 0
+    fi
+    # A host that died without a close may have left its cycle running with
+    # no owner to deliver the close; retrying lets the next host stop what it
+    # left and own a fresh cycle, which the healthy-watcher predicate cannot.
+    if [ "$HOST_RC" -gt 128 ]; then
+      [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ] || break
+      [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+      OUT=
+      continue
+    fi
+    # A failed hand-back cannot be dismissed just because its successor
+    # watcher is healthy: the close is still undelivered.
+    [ "$HOST_RC" -eq 0 ] || break
+  fi
+
+  # A non-actionable close is benign when another verified watcher already owns
+  # this home and is still beating within the shared grace window.
+  if fm_watcher_healthy "$STATE" "$SCRIPT_DIR/fm-watch.sh" "$GRACE" "$FM_HOME"; then
+    HEALTHY=1
+    break
+  fi
+  [ "$attempt" -lt "$AUTOARM_ATTEMPTS" ] || break
+  [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+  OUT=
+done
+
+# The need may have vanished mid-cycle (fleet torn down, X opted out): nothing
+# left to supervise, so close quietly instead of waking the model.
+if ! need_supervision; then
+  autoarm_record clean
+  [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+  exit 0
+fi
+
+if [ "$HEALTHY" -eq 1 ]; then
+  fm_autoarm_reset_owned "$STATE" "$MY_GEN"
+  RESET_RC=$?
+  if [ "$RESET_RC" -eq 0 ]; then
+    autoarm_record clean
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 0
+  fi
+  if [ "$RESET_RC" -eq 2 ]; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 0
+  fi
+  if autoarm_commit failed-suppressed; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    [ -e "$FAILURE_ALARM" ] && exit 0
+    exit 2
+  fi
+  [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+  exit 0
+fi
+
+# After the synchronous guard has consumed the episode's attended fail-open,
+# do not create another exit-2 continuation that could defeat it.
+if [ -e "$FAILURE_ALARM" ]; then
+  autoarm_record failed-suppressed
+  [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+  exit 0
+fi
+
+if [ "$ACTIONABLE" -eq 1 ]; then
+  # Cheap early-out before composing the banner; the real commit decision is
+  # the owned terminal write below.
+  if ! fm_autoarm_still_owner "$STATE" "$MY_GEN"; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 0
+  fi
+  # The host owns its own successors and stops its cycle before handing back.
+  if [ "$HOST_MODE" -eq 0 ]; then
+    start_handling_successor "$CLOSED_ARM_PID" || true
+  fi
+  {
+    printf 'firstmate watcher wake - one supervision event needs a handling turn now.\n'
+    if [ "$HOST_MODE" -eq 1 ]; then
+      [ -n "$OUT" ] && awk '/^supervision-host:/ { print; next } /^(signal:|stale:|check:|heartbeat)/ && shown++ < 8' "$OUT" 2>/dev/null
+    else
+      [ -n "$OUT" ] && grep -E '^(signal:|stale:|check:|heartbeat)' "$OUT" 2>/dev/null | head -8
+    fi
+    if [ "$HOST_MODE" -eq 1 ] && [ -e "$STATE/.afk-contract" ] \
+      && [ "$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-afk-contract.sh" mode 2>/dev/null)" != quiet ]; then
+      printf 'This wake comes from automatic supervision under the away-posture record, not from the captain: it is not a return, so handle it under the away posture.\n'
+    fi
+    [ -z "$SUCCESSOR_NOTE" ] || printf '%s\n' "$SUCCESSOR_NOTE"
+    printf 'Run bin/fm-wake-drain.sh first, handle the wake, then run its exact WAKE_ACK_REQUIRED --ack-through command. Until that post-handling acknowledgement, interruption leaves the wake durable for idempotent re-handling. This Stop hook owns watcher continuity: when the handling turn ends, the next needed cycle arms automatically - do NOT run bin/fm-watch-arm.sh after an ordinary wake.\n'
+  } >&2
+  if autoarm_commit rewake; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 2
+  fi
+  # Refused (episode not eligible, lock lost) or superseded: the wake is dropped
+  # in silence, so leave a forensic trace. A superseded generation cannot write.
+  autoarm_record refused
+  [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+  exit 0
+fi
+
+# Notify only once for this continuous failure episode; every later invocation
+# still exits 2 so Claude must continue into another Stop-owned retry without
+# creating a repeated operator notice or manual-arm loop. The notice marker
+# commits in the same owned critical section as the winning failed write, so a
+# losing generation can neither consume nor deliver it.
+if [ ! -e "$FAILURE_NOTICE" ]; then
+  if ! fm_autoarm_still_owner "$STATE" "$MY_GEN"; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 0
+  fi
+  {
+    printf 'firstmate watcher auto-arm FAILED - the Stop-owned automatic supervision mechanism is broken after %s bounded attempts, and no live watcher with a fresh beacon was verified.\n' "$attempt"
+    [ -n "$OUT" ] && grep -E '^(watcher:|signal:|stale:|check:|heartbeat|supervision-host)' "$OUT" 2>/dev/null | head -8
+    [ "$HOST_MODE" -eq 0 ] || printf 'The supervision host (docs/supervision-host.md) ran these cycles; its last one exited %s without a wake.\n' "$HOST_RC"
+    printf 'Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.\n'
+  } >&2
+  if autoarm_commit failed "$FAILURE_NOTICE"; then
+    [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+    exit 2
+  fi
+  [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+  exit 0
+fi
+if autoarm_commit failed-suppressed; then
+  [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+  exit 2
+fi
+[ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
+exit 0

@@ -1,0 +1,5 @@
+# Bash parses shell scripts with LF line endings on every supported platform.
+*.sh text eol=lf
+
+# The test runner reads its declarative manifests as LF-delimited TSV rows.
+tests/manifests/** text eol=lf

@@ -1,0 +1,3 @@
+# Test scripts belonging to the orca family (one basename per line).
+# Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-backend-orca.test.sh

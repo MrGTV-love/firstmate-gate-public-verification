@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "roles": {
+    "opus-grade": {
+      "claude": { "model": "opus[1m]" },
+      "codex": { "model": "gpt-6.1-sol" }
+    },
+    "sonnet-grade": {
+      "claude": { "model": "claude-sonnet-5-5[1m]" },
+      "codex": { "model": "gpt-6.1-sol" },
+      "pi": { "model": "anthropic/claude-sonnet-5-5" },
+      "dsh": { "model": "deepseek/deepseek-v4-flash" }
+    },
+    "easy": {
+      "claude": { "model": "haiku" },
+      "codex": { "model": "gpt-6-luna" }
+    }
+  },
+  "retired": ["gpt-6-sol"]
+}

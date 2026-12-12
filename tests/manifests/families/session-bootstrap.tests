@@ -1,0 +1,18 @@
+# Test scripts belonging to the session-bootstrap family (one basename per line).
+# Add new tests for this family here instead of editing bin/fm-test-run.sh.
+fm-backlog-atomicity.test.sh
+fm-bootstrap-network-parallel.test.sh
+fm-bootstrap-review-runner.test.sh
+fm-bootstrap.test.sh
+fm-branch-ref-dirs.test.sh
+fm-fleet-sync.test.sh
+fm-gotmp.test.sh
+fm-pack-refs-key.test.sh
+fm-session-start-home-notes.test.sh
+fm-session-start-reemit.test.sh
+fm-session-start.test.sh
+fm-sessionstart-non-supervisor.test.sh
+fm-sessionstart-nudge.test.sh
+fm-startup-network.test.sh
+fm-tangle-guard.test.sh
+fm-update.test.sh

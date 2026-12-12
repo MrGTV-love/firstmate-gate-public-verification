@@ -1,0 +1,30 @@
+{
+  "firstmate": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh -c \"[ -x ./bin/fm-sessionstart-agy.sh ] && exec ./bin/fm-sessionstart-agy.sh || exec ../bin/fm-sessionstart-agy.sh\" || cd .",
+        "timeout": 180
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|bash|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c \"[ -x ./bin/fm-arm-pretool-check.sh ] && exec ./bin/fm-arm-pretool-check.sh --agy || exec ../bin/fm-arm-pretool-check.sh --agy\" || cd .",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "sh -c \"[ -x ./bin/fm-turnend-guard-agy.sh ] && exec ./bin/fm-turnend-guard-agy.sh || exec ../bin/fm-turnend-guard-agy.sh\" || cd .",
+        "timeout": 28800
+      }
+    ]
+  }
+}

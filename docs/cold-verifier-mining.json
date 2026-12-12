@@ -1,0 +1,412 @@
+{
+  "schema_version": "fm-cold-verifier-mining.v1",
+  "mined_on": "2026-12-10",
+  "method": "Scanned only on-disk public firstmate/vernant review reports whose live file starts or ends with `VERDICT: FAIL` (excluding paths later overwritten by a PASS). Parsed blocking finding blocks from Findings / Blocking findings headings, rejected all non-finding rubric/disclosure/Pass/NOTE lines, and classified each blocking finding against each rule's explicit `classifier_regex`.",
+  "corpus": {
+    "source": "state/review-records.jsonl (sanitized public-PR aggregate across firstmate and vernant)",
+    "total_review_records": 259,
+    "pass_records": 172,
+    "fail_records_total": 87,
+    "fail_records_public_repos": 84,
+    "verified_fail_reports_on_disk": 63,
+    "unique_public_fail_prs": 40
+  },
+  "rules": [
+    {
+      "id": "CV-01",
+      "title": "Fail closed over narrow CI or guard speed",
+      "classifier_regex": "(widen.*guard|guard.*widen|weaken.*guard|relax.*guard|selected changed paths|drop.*mapped|mapped-only|carve-out|skip.*guard|mandatory lane.*omit|bypass.*guard|unassessed guard removal|previously blocked path|weight-pin guard|concurrent-admission guard|catalog-routing guard)",
+      "fail_report_hits": 14,
+      "unique_fail_prs": 12,
+      "rework_cost_rounds": 26,
+      "cited_prs": [
+        "firstmate#379",
+        "firstmate#609",
+        "firstmate#624",
+        "firstmate#628",
+        "firstmate#650",
+        "firstmate#680",
+        "vernant#3690",
+        "vernant#3693",
+        "vernant#3698",
+        "vernant#3704",
+        "vernant#3738",
+        "vernant#3739"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "F2. Guard widening with no cited reassessment. Blocks with FAIL."
+        },
+        {
+          "pr": "vernant#3693",
+          "head": "6c529a1c4f09",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "1. **Retained-copy release weakens the archive guard.** The base required a verified archive even when the ignored inventory was empty. It also checked that the archive would survive removal, rechecked the live payload, and probed CWD after archive verification. The head permits release without an archive when the inventory is empty. It also accepts a matching archive located inside the worktree and removes the tree without a final archive or live-payload check. An archive inside the target can disappear with the only copy of the ignored files. The new legacy CLI test explicitly expects release without an archive. I found no recorded harm reassessment for either relaxation. The distinguishing evidence is a release test that verifies the worktree is retained when the archive is absent or would be deleted with it, and that a stable external archive permits release. [Base release guard](https://github.com/MrGTV-love/vernant/blob/840215aecd65ce800f1abff9d8143be8ff00a322/scripts/git-stability/retire_slot_manifest.py#L1274-L1336) \u00b7 [Head archive lookup](https://github.com/MrGTV-love/vernant/blob/6c529a1c4f09620faef8788e5a24dd6f4760b056/scripts/git_management/slot_custody.py#L1890-L1938) \u00b7 [Head release test](https://github.com/MrGTV-love/vernant/blob/6c529a1c4f09620faef8788e5a24dd6f4760b056/scripts/git-stability/retire_slot_manifest_test.py#L2607-L2635)"
+        },
+        {
+          "pr": "vernant#3690",
+          "head": "e52687fa7dd8",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "1. **FAIL \u2014 A concurrent receipt can skip the final decommission guard.** If an identical receipt appears after the worker\u2019s existence check, the shared publisher accepts it before emitting `staged`. The worker can return the terminal receipt without its final check of provider absence and local erasure. The base ran the guard on concurrent identical receipts. The existing aggregate-guard test exercises a fresh write. The missing case is an identical receipt appearing concurrently while the final guard would reject completion. [Worker](https://github.com/MrGTV-love/vernant/blob/e52687fa7dd8ca6c5ca4698a68335a6612e15e48/vernant_operator/tools/historical_review_recovery_worker_deploy.py#L4297-L4329) \u00b7 [Publisher](https://github.com/MrGTV-love/vernant/blob/e52687fa7dd8ca6c5ca4698a68335a6612e15e48/vernant_engine/services/private_custody.py#L1486-L1497) \u00b7 [Base](https://github.com/MrGTV-love/vernant/blob/840215aecd65ce800f1abff9d8143be8ff00a322/vernant_operator/tools/historical_review_recovery_worker_deploy.py#L4759-L4777)"
+        }
+      ]
+    },
+    {
+      "id": "CV-02",
+      "title": "No optional provenance or caller-supplied authority bypasses",
+      "classifier_regex": "(forged identity|optional recording|caller-suppl|skip.*provenance|override.*live|self-report|without.*verif|bypass.*independence|two-reader|unverified.*override|--yes|different file|skip.*final.*guard)",
+      "fail_report_hits": 9,
+      "unique_fail_prs": 9,
+      "rework_cost_rounds": 19,
+      "cited_prs": [
+        "firstmate#364",
+        "firstmate#379",
+        "firstmate#610",
+        "firstmate#663",
+        "firstmate#687",
+        "vernant#3690",
+        "vernant#3693",
+        "vernant#3694",
+        "vernant#3705"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "5. **F5 - Hard-gate process evidence gap, blocking acceptance of the historical obligations.** The allowed capture does not show whether any pipeline call used `--yes` or whether any direct push to `main` occurred. **Clear:** provide the relevant pipeline invocation/response and push-audit evidence, or an authorized owner resolution of any genuinely unavailable process evidence. Do not treat the open PR alone as proof of absence."
+        },
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- The tests prove refusal for a sibling that uses its own real identity. They do not cover a forged identity."
+        },
+        {
+          "pr": "vernant#3693",
+          "head": "6c529a1c4f09",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "1. **Retained-copy release weakens the archive guard.** The base required a verified archive even when the ignored inventory was empty. It also checked that the archive would survive removal, rechecked the live payload, and probed CWD after archive verification. The head permits release without an archive when the inventory is empty. It also accepts a matching archive located inside the worktree and removes the tree without a final archive or live-payload check. An archive inside the target can disappear with the only copy of the ignored files. The new legacy CLI test explicitly expects release without an archive. I found no recorded harm reassessment for either relaxation. The distinguishing evidence is a release test that verifies the worktree is retained when the archive is absent or would be deleted with it, and that a stable external archive permits release. [Base release guard](https://github.com/MrGTV-love/vernant/blob/840215aecd65ce800f1abff9d8143be8ff00a322/scripts/git-stability/retire_slot_manifest.py#L1274-L1336) \u00b7 [Head archive lookup](https://github.com/MrGTV-love/vernant/blob/6c529a1c4f09620faef8788e5a24dd6f4760b056/scripts/git_management/slot_custody.py#L1890-L1938) \u00b7 [Head release test](https://github.com/MrGTV-love/vernant/blob/6c529a1c4f09620faef8788e5a24dd6f4760b056/scripts/git-stability/retire_slot_manifest_test.py#L2607-L2635)"
+        }
+      ]
+    },
+    {
+      "id": "CV-03",
+      "title": "Migrate or retire every active consumer before deleting a guard",
+      "classifier_regex": "(delet.*guard|remov.*required workflow|delet.*old required|still accepts|keep failing after upgrade|active caller|retire.*consumer|gate agents can drive|security-sensitive merges lose|removing.*fm_refuse|unassessed guard removal)",
+      "fail_report_hits": 7,
+      "unique_fail_prs": 6,
+      "rework_cost_rounds": 18,
+      "cited_prs": [
+        "firstmate#632",
+        "firstmate#680",
+        "firstmate#687",
+        "vernant#3693",
+        "vernant#3738",
+        "vernant#3739"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3693",
+          "head": "6c529a1c4f09",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "1. **Retained-copy release weakens the archive guard.** The base required a verified archive even when the ignored inventory was empty. It also checked that the archive would survive removal, rechecked the live payload, and probed CWD after archive verification. The head permits release without an archive when the inventory is empty. It also accepts a matching archive located inside the worktree and removes the tree without a final archive or live-payload check. An archive inside the target can disappear with the only copy of the ignored files. The new legacy CLI test explicitly expects release without an archive. I found no recorded harm reassessment for either relaxation. The distinguishing evidence is a release test that verifies the worktree is retained when the archive is absent or would be deleted with it, and that a stable external archive permits release. [Base release guard](https://github.com/MrGTV-love/vernant/blob/840215aecd65ce800f1abff9d8143be8ff00a322/scripts/git-stability/retire_slot_manifest.py#L1274-L1336) \u00b7 [Head archive lookup](https://github.com/MrGTV-love/vernant/blob/6c529a1c4f09620faef8788e5a24dd6f4760b056/scripts/git_management/slot_custody.py#L1890-L1938) \u00b7 [Head release test](https://github.com/MrGTV-love/vernant/blob/6c529a1c4f09620faef8788e5a24dd6f4760b056/scripts/git-stability/retire_slot_manifest_test.py#L2607-L2635)"
+        },
+        {
+          "pr": "firstmate#632",
+          "head": "8fa9ff22f2b8",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "1. **Security-sensitive merges lose their approval boundary.** `AGENTS.md` removes security-sensitive changes from the classes requiring escalation, and `bin/fm-pr-auto-review.py:1329-1330` instructs reviewers to classify only destructive and irreversible changes as protected. Consequently, a security-sensitive but non-destructive PR can receive `Protected class: no` and proceed through automatic merge without the previously required approval. The supplied reassessment addresses the tested-tree guard, not this permission change."
+        },
+        {
+          "pr": "vernant#3738",
+          "head": "d65129cbb1cf",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "4. **The required-check migration has no viable deferred-to-merge ordering.** The PR deletes the old required workflows while changing only the repository's branch-protection configuration file; the description defers the live API update to merge time. With the old live contexts still required, the PR head cannot produce those deleted workflow checks, so normal protected merging cannot reach that point. The transition needs an authorized ordering that makes the new check required without leaving the PR waiting for removed contexts or weakening protection."
+        }
+      ]
+    },
+    {
+      "id": "CV-04",
+      "title": "Loud halt over silent coercion or unconditional cleanup",
+      "classifier_regex": "(exit code|non-zero|swallow|silently drop|silently read-only|silent.*coerc|unconditional cleanup|leaves its temp file|failed fallback write|commit[- ]custody|unlanded|rollback can skip|can fail the required|ignored.*error)",
+      "fail_report_hits": 3,
+      "unique_fail_prs": 3,
+      "rework_cost_rounds": 4,
+      "cited_prs": [
+        "firstmate#379",
+        "vernant#3690",
+        "vernant#3692"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- Text: \"a resumed or restarted native Web conversation goes silently read-only and stops delivering worker results\". It also says the fix \"needs a human decision\", and that a failed release \"can also block that conversation from resuming\"."
+        },
+        {
+          "pr": "vernant#3692",
+          "head": "123d295af06b",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "3. **P2 \u00b7 Canary rollback can skip a required redeploy.** If source connect updates the configured tag but leaves a different tag with the same manifest running, the seam reports an auto-deploy and skips the explicit redeploy. The caller then rejects the deployed tag. The base required the tag and digest to match before omitting the redeploy. An in-memory fake confirmed the failure with two tags sharing a digest. [Auto-deploy decision](https://github.com/MrGTV-love/vernant/blob/123d295af06bfdf5ce86a11b089c748016bf512f/vernant_operator/services/railway_control_plane.py#L1782) \u00b7 [Rollback validation](https://github.com/MrGTV-love/vernant/blob/123d295af06bfdf5ce86a11b089c748016bf512f/vernant_operator/tools/prospective_canary_host_operator.py#L12269)"
+        },
+        {
+          "pr": "vernant#3690",
+          "head": "e52687fa7dd8",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "3. **FAIL \u2014 A failed fallback write can block every deployment retry.** An error before `_stage_named_temp_file` returns leaves its temp file behind, as the PR\u2019s EFBIG transcript shows. On a filesystem that uses the named fallback, the next worker deploy rejects that file as unexpected inventory before it can resume publication. The recorded single-file retry succeeds because it skips the exact-inventory check. Verify recovery through worker deploy on the same directory after a failed fallback write. [Staging cleanup](https://github.com/MrGTV-love/vernant/blob/e52687fa7dd8ca6c5ca4698a68335a6612e15e48/vernant_engine/services/private_custody.py#L1679-L1727) \u00b7 [Inventory check](https://github.com/MrGTV-love/vernant/blob/e52687fa7dd8ca6c5ca4698a68335a6612e15e48/vernant_engine/services/private_custody.py#L1951-L1966) \u00b7 [Execution record](https://github.com/MrGTV-love/vernant/pull/3690)"
+        }
+      ]
+    },
+    {
+      "id": "CV-05",
+      "title": "No unbound fallback binding across trust boundaries",
+      "classifier_regex": "(fallback.*not bound|unbound.*fallback|out-of-root|canonical contain|fork.*own code|privileged job|run identity|wrong run|trusted base|symlink)",
+      "fail_report_hits": 3,
+      "unique_fail_prs": 3,
+      "rework_cost_rounds": 9,
+      "cited_prs": [
+        "firstmate#663",
+        "firstmate#679",
+        "vernant#3738"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#663",
+          "head": "ae3b8b8e8cb8",
+          "reader_model": "openai-codex/gpt-6.2-sol",
+          "matched_finding_excerpt": "- **FAIL \u2014 An out-of-root directory can become the trusted base for an authorized skill.** `bin/fm-skill-index.mjs:305` authorizes the final `SKILL.md` target, but `bin/fm-skill-turn.mjs:819` only resolves the discovery directory before publishing it as the base for relative reads and scripts. A catalog entry can link to an external directory whose `SKILL.md` links back to an authorized shared template. Both checks succeed, and the rendered output directs the agent to the external directory for `references/` and `scripts/`, without any change to the verified body or its hash. This requires no race. The file allow-list is unchanged, but the delivery guard now endorses a resource location outside it. A public-boundary test with that symlink layout should demonstrate that the external directory is not endorsed, unless the owner explicitly reassesses and approves that trust expansion."
+        },
+        {
+          "pr": "vernant#3738",
+          "head": "d65129cbb1cf",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "2. **Fork routing is controlled by the fork's own code.** The classifier checks out the PR and executes `scripts/ci/select_unit_runner.py` from that checkout (`.github/workflows/parity-gate.yml:37-40,56-69`). A fork PR can change that script to emit `unit_runner=fm-linux`, after which its shard jobs execute the fork's code on the self-hosted runner. The selector's fork check therefore does not enforce the stated fork isolation guarantee."
+        },
+        {
+          "pr": "firstmate#679",
+          "head": "6562dc884ceb",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "1. **A fallback verdict is not bound to the requested run.** In `bin/fm-ci-rerun.py:253-279`, if artifact download fails, the handler searches every check run on the same head SHA and accepts the first embedded verdict without checking its workflow run or attempt. A different run on that SHA can supply an outage verdict while the requested run has a product defect, causing the requested run to be retried in violation of U3. Bind the verdict to the requested run and attempt, or refuse when its authoritative artifact is unavailable."
+        }
+      ]
+    },
+    {
+      "id": "CV-06",
+      "title": "No unverified half-wired producer/consumer seams",
+      "classifier_regex": "(producer.*consumer|producer accepts|decommission rejects|downstream.*omit|does not forward|omits staging|never.*wired|public cli|interface mismatch|interface requirement|schema mismatch|cannot substantiate reviews|ignores the supplied|variable screening misses|wrapper.*rebuilds)",
+      "fail_report_hits": 5,
+      "unique_fail_prs": 5,
+      "rework_cost_rounds": 10,
+      "cited_prs": [
+        "firstmate#679",
+        "vernant#3690",
+        "vernant#3692",
+        "vernant#3694",
+        "vernant#3704"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3692",
+          "head": "123d295af06b",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "4. **P2 \u00b7 Variable screening misses two C12 guarantees.** Non-ASCII provider values in pinned variables raise `TypeError` from `hmac.compare_digest` and bypass both domain error translators. The projector also passes the complete raw map to caller-owned code and returns its result unchecked. Recovery currently returns a derived identity, so this is an interface defect with no observed secret disclosure. Tests need to distinguish a classified pin mismatch from a Python exception and verify that a projection cannot expose raw values. [Pin comparison](https://github.com/MrGTV-love/vernant/blob/123d295af06bfdf5ce86a11b089c748016bf512f/vernant_operator/services/railway_control_plane.py#L869) \u00b7 [Projection](https://github.com/MrGTV-love/vernant/blob/123d295af06bfdf5ce86a11b089c748016bf512f/vernant_operator/services/railway_control_plane.py#L892)"
+        },
+        {
+          "pr": "vernant#3694",
+          "head": "3e661dd3ed6f",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "1. **S14 \u2014 Governed extraction fails after a successful underlying call.** The worker now replaces the dependency-injected extraction activity with the U15 wrapper. The wrapper rebuilds the result without source coverage or the admission frontier. In a read-only probe, the workflow validator accepted the governed base result and rejected the consolidated result for missing coverage. The registration evidence verifies the activity mapping. Acceptance requires the workflow handoff to validate the final findings, including repaired findings. [Worker registration](https://github.com/MrGTV-love/vernant/blob/3e661dd3ed6f0f79f04d6c6918f3a7d0bf6c9f50/scripts/measurement/paired_case_live_runtime.py#L4763) \u00b7 [Output reconstruction](https://github.com/MrGTV-love/vernant/blob/3e661dd3ed6f0f79f04d6c6918f3a7d0bf6c9f50/scripts/measurement/paired_case_treatment_activities.py#L1438) \u00b7 [Workflow validation](https://github.com/MrGTV-love/vernant/blob/3e661dd3ed6f0f79f04d6c6918f3a7d0bf6c9f50/vernant_engine/services/phase_output_validation.py#L124)"
+        },
+        {
+          "pr": "vernant#3690",
+          "head": "e52687fa7dd8",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "4. **FAIL \u2014 Decommission rejects a public receipt the batch driver can still produce.** The producer accepts an operator-owned, group-unwritable `2755` directory with a supplemental GID and publishes a `0644` receipt there. The base consumer accepted it. The new consumer applies the effective-GID requirement for private artifacts and refuses the producer\u2019s valid output. Verify the producer-to-consumer handoff with a supplemental-group directory. [Producer](https://github.com/MrGTV-love/vernant/blob/e52687fa7dd8ca6c5ca4698a68335a6612e15e48/vernant_operator/tools/historical_review_recovery_batch_driver.py#L1272-L1288) \u00b7 [Consumer policy](https://github.com/MrGTV-love/vernant/blob/e52687fa7dd8ca6c5ca4698a68335a6612e15e48/vernant_operator/tools/historical_review_recovery_worker_deploy.py#L106-L111)"
+        }
+      ]
+    },
+    {
+      "id": "CV-07",
+      "title": "No Bash 3.2, symlink, or wildcard-bind host hazards",
+      "classifier_regex": "(bash\\s*3\\.2|set\\s+-u|empty[- ]array|empty shards fail|heredoc|o_nofollow|0\\.0\\.0\\.0|wildcard.*bind|macos.*bash)",
+      "fail_report_hits": 2,
+      "unique_fail_prs": 1,
+      "rework_cost_rounds": 2,
+      "cited_prs": [
+        "firstmate#659"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#659",
+          "head": "5342775f8e38",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "1. **Empty shards fail on Bash 3.2** - `bin/fm-lint.sh:2089-2107` initializes `PARTITION_ROOTS=()` and then evaluates `${#PARTITION_ROOTS[@]}` even when the selected shard has no roots. Under Bash 3.2 with the script's `set -u`, that expansion fails as an unbound variable. For example, a changed selection containing one root with `--shard 2of3` reaches this path instead of completing successfully. This breaks the stated empty-shard safety guarantee. Use a Bash 3.2-safe empty-array check and verify the empty-shard case with that interpreter."
+        }
+      ]
+    },
+    {
+      "id": "CV-08",
+      "title": "Explicit ownership and server-derived state over client convenience",
+      "classifier_regex": "(ownership|principal|authorization|server-derived|unauthenticated|missing auth|authz|tenant|cross-tenant|owner.*check|unauthorized|forged identity|public-artifact privacy|shared server)",
+      "fail_report_hits": 3,
+      "unique_fail_prs": 2,
+      "rework_cost_rounds": 6,
+      "cited_prs": [
+        "firstmate#379",
+        "vernant#3694"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- The tests prove refusal for a sibling that uses its own real identity. They do not cover a forged identity."
+        },
+        {
+          "pr": "vernant#3694",
+          "head": "3e661dd3ed6f",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "2. **S11 \u2014 M1 admission accepts a digest that differs from the checkout.** An in-memory probe showed the default path rejected the mismatched digest before storage, while `candidate_sha_resolver` carried the same digest to the storage boundary. On an unused shared authority root, the writer can bind the sole successor ledger to that digest and prevent the actual build from opening it. The PR cites no reassessment of this authorization change. [Identity check](https://github.com/MrGTV-love/vernant/blob/3e661dd3ed6f0f79f04d6c6918f3a7d0bf6c9f50/scripts/measurement/m1_budget_authority.py#L586) \u00b7 [Ledger admission](https://github.com/MrGTV-love/vernant/blob/3e661dd3ed6f0f79f04d6c6918f3a7d0bf6c9f50/scripts/measurement/m1_budget_authority.py#L666)"
+        }
+      ]
+    },
+    {
+      "id": "CV-09",
+      "title": "No accept-only, deselected, source-pinned, or sleep-gated tests",
+      "classifier_regex": "(vacuous|tautolog|deselected|skipped.*assertion|still pass.*broken|source-pinned|sleep-gated|wall-clock sleep|never fails|missing negative|weak assertion|accept-only|false green|silently lose.*coverage|asserts only that|explicitly untested|do not cover a forged)",
+      "fail_report_hits": 3,
+      "unique_fail_prs": 2,
+      "rework_cost_rounds": 4,
+      "cited_prs": [
+        "firstmate#379",
+        "firstmate#624"
+      ],
+      "sample_findings": [
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- The tests prove refusal for a sibling that uses its own real identity. They do not cover a forged identity."
+        },
+        {
+          "pr": "firstmate#624",
+          "head": "0107ec2e7036",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "F3 - FAIL: the line-ending selection regression can silently lose the moved coverage"
+        }
+      ]
+    },
+    {
+      "id": "CV-10",
+      "title": "Halt on spec/test contradiction, unsigned inference, or scope expansion",
+      "classifier_regex": "(contradict|spec_conflict|\\[inferred\\]|scope expansion|out-of-scope|widens.*dod|unsigned inference|spec.*mismatch|unapproved scope|chronology is reversed|claim.*contradicts|requirement is not met)",
+      "fail_report_hits": 4,
+      "unique_fail_prs": 4,
+      "rework_cost_rounds": 10,
+      "cited_prs": [
+        "firstmate#364",
+        "firstmate#379",
+        "vernant#3594",
+        "vernant#3704"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "df213c3d392a",
+          "reader_model": "gpt-6.1-terra",
+          "matched_finding_excerpt": "2. **P3 \u2014 The process-decision chronology is reversed in the recommendation.** `docs/product-definition/definition/06-plan-and-build-sequence.md:504` describes the five expert-process choices as \u201csubsequent\u201d immediately after describing REV7-Q4. The ruling register dates those choices October 11 and REV7-Q4 October 12 (`00-front-and-decisions.md:332,343`). The original feedback confirms the October 11 choices. This misstates the relationship between the already-made decisions and the later process-order ruling."
+        },
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "4. **F4 - PR-body factual claim, blocking publication accuracy.** The unqualified three-file current-`HEAD` claim at `inputs/pr-body.md:500` contradicts the four-file head diff. **Clear:** remove it, pin it explicitly to `38b7e5d9`, or report all four files for the current head; retain evidence supporting whichever claim remains."
+        },
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "claude-opus-5-5",
+          "matched_finding_excerpt": "- Contradicting evidence: `.dsh/fm-primary.mjs:398` acquires on attach. The SDK case passes for free and dead acquire and for recovery after a failed release. The ruling already made the decision."
+        }
+      ]
+    },
+    {
+      "id": "CV-11",
+      "title": "Never infer PASS from missing mandatory evidence",
+      "classifier_regex": "(missing.*evidence|evidence.*gap|absent.*evidence|unverifiable|not in.*evidence|cannot.*verify|no.*log|no.*receipt|missing.*proof|not run|unrun|actual linked runtime receipt|cannot substantiate|explicitly untested)",
+      "fail_report_hits": 11,
+      "unique_fail_prs": 10,
+      "rework_cost_rounds": 25,
+      "cited_prs": [
+        "firstmate#364",
+        "firstmate#379",
+        "firstmate#606",
+        "firstmate#650",
+        "firstmate#659",
+        "vernant#3594",
+        "vernant#3690",
+        "vernant#3694",
+        "vernant#3698",
+        "vernant#3705"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3594",
+          "head": "df213c3d392a",
+          "reader_model": "gpt-6.1-terra",
+          "matched_finding_excerpt": "2. **P3 \u2014 The process-decision chronology is reversed in the recommendation.** `docs/product-definition/definition/06-plan-and-build-sequence.md:504` describes the five expert-process choices as \u201csubsequent\u201d immediately after describing REV7-Q4. The ruling register dates those choices October 11 and REV7-Q4 October 12 (`00-front-and-decisions.md:332,343`). The original feedback confirms the October 11 choices. This misstates the relationship between the already-made decisions and the later process-order ruling."
+        },
+        {
+          "pr": "firstmate#364",
+          "head": "c9187b1bebdc",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "5. **F5 - Hard-gate process evidence gap, blocking acceptance of the historical obligations.** The allowed capture does not show whether any pipeline call used `--yes` or whether any direct push to `main` occurred. **Clear:** provide the relevant pipeline invocation/response and push-audit evidence, or an authorized owner resolution of any genuinely unavailable process evidence. Do not treat the open PR alone as proof of absence."
+        },
+        {
+          "pr": "firstmate#379",
+          "head": "a68cc82fbfc5",
+          "reader_model": "openai-codex/gpt-6.1-sol",
+          "matched_finding_excerpt": "1. **Blocking evidence gap, D4.** Original-conversation automatic delivery is explicitly untested, as detailed above. Owner: Firstmate. Clear with the actual linked runtime receipt, not another simulated notification or a lab-only result."
+        }
+      ]
+    },
+    {
+      "id": "CV-12",
+      "title": "Exact content-hash binding over convenience reuse",
+      "classifier_regex": "(content-hash|contract.*drift|tampered_protected_tree|tree sha|exact[- ]head|mutated.*contract|mutated.*tree|stale.*approval|reuse.*approval|hash.*mismatch|digest that differs|mismatched digest|hashes files on disk|harness identity)",
+      "fail_report_hits": 3,
+      "unique_fail_prs": 3,
+      "rework_cost_rounds": 10,
+      "cited_prs": [
+        "firstmate#650",
+        "vernant#3694",
+        "vernant#3705"
+      ],
+      "sample_findings": [
+        {
+          "pr": "vernant#3694",
+          "head": "3e661dd3ed6f",
+          "reader_model": "openai/gpt-6.2-sol",
+          "matched_finding_excerpt": "2. **S11 \u2014 M1 admission accepts a digest that differs from the checkout.** An in-memory probe showed the default path rejected the mismatched digest before storage, while `candidate_sha_resolver` carried the same digest to the storage boundary. On an unused shared authority root, the writer can bind the sole successor ledger to that digest and prevent the actual build from opening it. The PR cites no reassessment of this authorization change. [Identity check](https://github.com/MrGTV-love/vernant/blob/3e661dd3ed6f0f79f04d6c6918f3a7d0bf6c9f50/scripts/measurement/m1_budget_authority.py#L586) \u00b7 [Ledger admission](https://github.com/MrGTV-love/vernant/blob/3e661dd3ed6f0f79f04d6c6918f3a7d0bf6c9f50/scripts/measurement/m1_budget_authority.py#L666)"
+        },
+        {
+          "pr": "vernant#3705",
+          "head": "d607b5120c10",
+          "reader_model": "openai/gpt-6.1-terra",
+          "matched_finding_excerpt": "5. **S14 - Harness identity can identify code other than the loaded instrument.** `_compute_runtime_harness_sha256` hashes files on disk (`paired_case_live_runtime.py:463-485`), while the pilot module may already have been imported. If a harness file changes after import but before the launch snapshot, the pilot executes the old loaded code while recording the new disk digest; the final disk check and a fresh confirmatory process can both accept that digest. Bind the launch identity to the loaded instrument, and test this ordering."
+        },
+        {
+          "pr": "firstmate#650",
+          "head": "a57be52691e6",
+          "reader_model": "openai-codex/gpt-6.1-terra",
+          "matched_finding_excerpt": "2. **Prior finding 4 - NOT MET for exact-head closure.** The supplied diff's `bin/fm-defaults-lint.py` still selects timeout contexts from movable annotations, allowing an approved value to be assigned to a different workflow location. The worktree instead derives structural workflow contexts, but that implementation is absent from the supplied diff. Exact-head evidence is needed to establish that the guard widening was corrected."
+        }
+      ]
+    }
+  ]
+}
