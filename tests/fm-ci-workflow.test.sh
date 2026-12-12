@@ -1145,7 +1145,11 @@ shallow, base_sha, mid_sha, head_sha = ARGV[1..4]
 raise "missing name PR Gate" unless doc["name"] == "PR Gate"
 on_blk = doc.fetch("on", doc[true])
 pr = on_blk.fetch("pull_request")
-raise "pull_request must target branches [main]" unless pr.is_a?(Hash) && Array(pr["branches"]).include?("main")
+raise "pull_request must be a mapping" unless pr.is_a?(Hash)
+raise "pull_request must run for all bases and paths" unless (pr.keys & %w[branches branches-ignore paths paths-ignore]).empty?
+required_pr_types = %w[opened reopened synchronize ready_for_review edited]
+missing_pr_types = required_pr_types - Array(pr["types"])
+raise "pull_request missing event types: #{missing_pr_types.inspect}" unless missing_pr_types.empty?
 raise "pull_request must not enable labeled" if Array(pr["types"]).include?("labeled")
 mg = on_blk["merge_group"]
 raise "missing merge_group: types: [checks_requested]" unless mg.is_a?(Hash) && Array(mg["types"]).include?("checks_requested")
@@ -1183,7 +1187,12 @@ eval_expr = lambda do |raw, ctx|
 end
 
 conc = doc.fetch("concurrency")
-raise "cancel-in-progress must be true" unless conc["cancel-in-progress"] == true
+cancel_expr = conc["cancel-in-progress"]
+raise "cancel-in-progress must gate cosmetic edits" unless cancel_expr.is_a?(String) && cancel_expr.include?("github.event.action")
+raise "a cosmetic edit must not cancel in-progress work" unless eval_expr.call(cancel_expr, {"github.event_name" => "pull_request", "github.event.action" => "edited"}) == ""
+retarget = {"github.event_name" => "pull_request", "github.event.action" => "edited", "github.event.changes.base.ref.from" => "fm/parent"}
+raise "a same-head retarget must supersede stale work" unless eval_expr.call(cancel_expr, retarget) == "true"
+raise "a synchronize push must cancel stale work" unless eval_expr.call(cancel_expr, {"github.event_name" => "pull_request", "github.event.action" => "synchronize"}) == "true"
 cg = conc.fetch("group")
 raise "mg populated concurrency mismatch" unless eval_expr.call(cg, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "h1", "github.run_id" => "7", "github.ref" => "refs/heads/main"}) == "pr-gate-merge_group-h1"
 raise "mg empty-head concurrency must use run_id not github.ref" unless eval_expr.call(cg, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "", "github.run_id" => "7", "github.ref" => "refs/heads/main"}) == "pr-gate-merge_group-7"
@@ -1194,13 +1203,18 @@ jobs = doc.fetch("jobs")
 gate_base = jobs.fetch("pr-gate").fetch("env", {}).fetch("EXPECTED_BASE")
 raise "pr-gate EXPECTED_BASE on merge_group must use merge_group.base_sha" unless eval_expr.call(gate_base, {"github.event_name" => "merge_group", "github.event.merge_group.base_sha" => "b1", "needs.plan.outputs.base_sha" => "p1"}) == "b1"
 raise "pr-gate EXPECTED_BASE empty merge_group must not fallback to plan" unless eval_expr.call(gate_base, {"github.event_name" => "merge_group", "github.event.merge_group.base_sha" => "", "needs.plan.outputs.base_sha" => "p1"}) == ""
-raise "pr-gate EXPECTED_BASE on pull_request must use plan" unless eval_expr.call(gate_base, {"github.event_name" => "pull_request", "github.event.merge_group.base_sha" => "", "needs.plan.outputs.base_sha" => "p1"}) == "p1"
+raise "pr-gate EXPECTED_BASE on pull_request must use pull_request.base.sha" unless eval_expr.call(gate_base, {"github.event_name" => "pull_request", "github.event.pull_request.base.sha" => "prb", "github.event.merge_group.base_sha" => "", "needs.plan.outputs.base_sha" => "p1"}) == "prb"
+raise "pr-gate EXPECTED_BASE on workflow_dispatch must use the plan" unless eval_expr.call(gate_base, {"github.event_name" => "workflow_dispatch", "github.event.pull_request.base.sha" => "", "github.event.merge_group.base_sha" => "", "needs.plan.outputs.base_sha" => "p1"}) == "p1"
 
 %w[plan contracts-linux contracts-macos changed-linux changed-macos pr-gate].each do |jid|
   job = jobs.fetch(jid)
   steps = job.fetch("steps")
   hexpr = (job["env"] || {})["FM_CI_EXPECTED_HEAD"] || steps.find { |s| (s["env"] || {}).key?("FM_CI_EXPECTED_HEAD") }&.dig("env", "FM_CI_EXPECTED_HEAD")
   raise "#{jid} missing FM_CI_EXPECTED_HEAD" unless hexpr
+  pbrexpr = (job["env"] || {})["PR_BASE_SHA"]
+  raise "#{jid} missing PR_BASE_SHA" unless pbrexpr
+  raise "#{jid} PR_BASE_SHA wrong on pull_request" unless eval_expr.call(pbrexpr, {"github.event_name" => "pull_request", "github.event.pull_request.base.sha" => "prb"}) == "prb"
+  raise "#{jid} PR_BASE_SHA must be empty outside pull_request" unless eval_expr.call(pbrexpr, {"github.event_name" => "merge_group", "github.event.pull_request.base.sha" => ""}) == ""
   raise "#{jid} leaked github.sha on empty merge_group.head_sha" unless eval_expr.call(hexpr, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "", "github.sha" => "g1"}) == ""
   raise "#{jid} wrong mg head" unless eval_expr.call(hexpr, {"github.event_name" => "merge_group", "github.event.merge_group.head_sha" => "m1", "github.sha" => "g1"}) == "m1"
   raise "#{jid} wrong pr head" unless eval_expr.call(hexpr, {"github.event_name" => "pull_request", "github.event.pull_request.head.sha" => "p1", "github.sha" => "g1"}) == "p1"
@@ -1228,10 +1242,18 @@ raise "pr-gate EXPECTED_BASE on pull_request must use plan" unless eval_expr.cal
   end
   ok_b, out_b, gh_b = run_sh.call(sb["run"], {"GITHUB_EVENT_NAME" => "merge_group", "MERGE_GROUP_BASE_SHA" => base_sha, "EXPECTED_BASE" => base_sha})
   raise "#{sid_b} failed valid ancestor/fetch (#{out_b})" unless ok_b && gh_b.include?("base_sha=#{base_sha}")
-  ok_pr, _, gh_pr = run_sh.call(sb["run"], {"GITHUB_EVENT_NAME" => "pull_request", "MERGE_GROUP_BASE_SHA" => "", "EXPECTED_BASE" => mid_sha})
-  raise "#{sid_b} broke pull_request fallback" unless ok_pr && (jid == "pr-gate" ? gh_pr.include?("base_sha=#{mid_sha}") : gh_pr.include?("base_sha=HEAD^1"))
+  ok_pr, _, gh_pr = run_sh.call(sb["run"], {"GITHUB_EVENT_NAME" => "pull_request", "MERGE_GROUP_BASE_SHA" => "", "PR_BASE_SHA" => mid_sha, "EXPECTED_BASE" => mid_sha})
+  raise "#{sid_b} did not use the explicit pull_request.base.sha" unless ok_pr && gh_pr.include?("base_sha=#{mid_sha}")
+  bad_pr, _, bad_pr_out = run_sh.call(sb["run"], {"GITHUB_EVENT_NAME" => "pull_request", "MERGE_GROUP_BASE_SHA" => "", "PR_BASE_SHA" => "", "EXPECTED_BASE" => mid_sha})
+  raise "#{sid_b} allowed an empty pull_request.base.sha" if bad_pr || bad_pr_out.include?("base_sha=")
   if jid == "pr-gate"
     agg = steps.find { |s| s["run"].to_s.include?("aggregate") } or raise "missing aggregate step"
+    %w[FM_EVENT_NAME FM_PR_NUMBER FM_REPOSITORY_ID FM_BASE_REF FM_RUN_ID FM_RUN_ATTEMPT FM_EXPECTED_HEAD_COMMIT].each do |field|
+      raise "missing aggregate env #{field}" unless (agg["env"] || {}).key?(field)
+    end
+    %w[--event-name --pr-number --repository-id --base-ref --run-id --run-attempt --expected-head-commit].each do |flag|
+      raise "missing aggregate #{flag}" unless agg["run"].to_s.include?(flag)
+    end
     ok_ag, _, _ = run_sh.call(agg["run"], {"GITHUB_EVENT_NAME" => "merge_group", "EXPECTED_BASE" => "", "EXPECTED_TREE" => "", "FM_CI_EXPECTED_HEAD" => head_sha, "RUNNER_TEMP" => File.dirname(shallow), "GITHUB_STEP_SUMMARY" => File.join(File.dirname(shallow), "summary.md"), "GITHUB_REPOSITORY" => "x/y", "GITHUB_RUN_ID" => "1", "GITHUB_RUN_ATTEMPT" => "1", "NEEDS_JSON" => "{}"})
     raise "pr-gate aggregate step did not fail closed on empty EXPECTED_BASE" if ok_ag
   else

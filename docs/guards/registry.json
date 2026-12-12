@@ -186,6 +186,8 @@
     "prepush-fast-ci-guards",
     "defaults-owner-ratification",
     "merge-repair-lane-scope",
+    "merge-protected-destination",
+    "stack-child-replay",
     "dep-updates-writer-guard",
     "dep-updates-no-write-replay",
     "teardown-shared-slot-durable-lease",
@@ -9006,6 +9008,62 @@
           "match": "repair-lane merge refused",
           "count": 3
         }
+      ]
+    },
+    {
+      "id": "merge-protected-destination",
+      "version": "1",
+      "owner": "bin/fm_pr_policy.py",
+      "invariant": "Only a non-admin merger can submit a verified Firstmate candidate to protected main or integration history, with current human approval of changes to enforcement.",
+      "layer": "runtime-block",
+      "source": "Live repository and actor identities, static rulesets, classic protections, complete PR diff, base CODEOWNERS and current reviews",
+      "trigger": "Destination, permissions, effective policy or required human approval cannot be proved before submission",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Restore the operator and merger profiles and static protections, obtain current owner approval for enforcement changes, and retry bin/fm-pr-merge.sh <task> <url>.",
+      "budget": 1,
+      "telemetry": "The installed verifier reports the missing proof on stderr.",
+      "test": "tests/fm-pr-merge.test.sh, ci/tests/test_pr_gate_policy.py",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {"file": "bin/fm_pr_policy.py", "match": "refusing to guess its scope"},
+        {"file": "bin/fm_pr_policy.py", "match": "refusing to infer a non-admin identity"},
+        {"file": "bin/fm_pr_policy.py", "match": "refusing ambiguity"},
+        {"file": "bin/fm_pr_policy.py", "match": "refuse hidden, partial or stale evidence and restore both readers", "count": 2},
+        {"file": "bin/fm_pr_policy.py", "match": "refusing incomplete ownership coverage"}
+      ]
+    },
+    {
+      "id": "stack-child-replay",
+      "version": "1",
+      "owner": "bin/fm-pr-rebase-child.py",
+      "invariant": "Publish a replacement branch only when replay preserves exactly the child delta after the parent squash.",
+      "layer": "runtime-block",
+      "source": "Pre-squash parent, child fork point, original child head, squash and new base commit trees",
+      "trigger": "Replayed child would include extra changes or lose original changes",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Verify the original refs and squash, resolve conflicts on a fresh branch and retry python3 bin/fm-pr-rebase-child.py with the verified commits.",
+      "budget": 1,
+      "telemetry": "Replay reports the mismatched delta on stderr.",
+      "test": "ci/tests/test_pr_gate_stack.py",
+      "tier": "B",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {"file": "bin/fm-pr-rebase-child.py", "match": "refusing to publish a leaked or dropped child delta"}
       ]
     },
     {

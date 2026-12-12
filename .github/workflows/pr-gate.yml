@@ -2,7 +2,7 @@ name: PR Gate
 
 "on":
   pull_request:
-    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -12,8 +12,10 @@ permissions:
   actions: read
 
 concurrency:
-  group: pr-gate-${{ github.event_name }}-${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || github.run_id)) || (github.event_name != 'merge_group' && (github.event.pull_request.number || github.ref)) }}
-  cancel-in-progress: true
+  # GitHub replaces a pending job even with cancellation disabled. Isolate
+  # cosmetic edits so they cannot displace a pending push or retarget.
+  group: pr-gate-${{ github.event_name }}-${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || github.run_id)) || (github.event_name != 'merge_group' && (github.event.pull_request.number || github.ref)) }}${{ github.event.action == 'edited' && github.event.changes.base.ref.from == '' && '-metadata' || '' }}
+  cancel-in-progress: ${{ github.event.action != 'edited' || github.event.changes.base.ref.from != '' }}
 
 jobs:
   plan:
@@ -23,9 +25,11 @@ jobs:
     timeout-minutes: 5
     env:
       FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
+      PR_BASE_SHA: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.base.sha || '')) || '' }}
     outputs:
       tested_tree: ${{ steps.plan.outputs.tested_tree }}
       base_sha: ${{ steps.plan.outputs.base_sha }}
+      head_commit: ${{ steps.plan.outputs.head_commit }}
       pr_head_sha: ${{ steps.plan.outputs.pr_head_sha }}
       linux_shards: ${{ steps.plan.outputs.linux_shards }}
       macos_shards: ${{ steps.plan.outputs.macos_shards }}
@@ -74,6 +78,23 @@ jobs:
               echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
               exit 1
             fi
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            base_sha=$(printf '%s' "${PR_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: pull_request requires non-empty pull_request.base.sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: pull_request base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
           else
             base_sha="HEAD^1"
           fi
@@ -115,6 +136,7 @@ jobs:
     timeout-minutes: 15
     env:
       FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
+      PR_BASE_SHA: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.base.sha || '')) || '' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -160,6 +182,23 @@ jobs:
               echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
               exit 1
             fi
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            base_sha=$(printf '%s' "${PR_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: pull_request requires non-empty pull_request.base.sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: pull_request base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
           else
             base_sha="HEAD^1"
           fi
@@ -195,6 +234,7 @@ jobs:
     timeout-minutes: 15
     env:
       FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
+      PR_BASE_SHA: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.base.sha || '')) || '' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -240,6 +280,23 @@ jobs:
               echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
               exit 1
             fi
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            base_sha=$(printf '%s' "${PR_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: pull_request requires non-empty pull_request.base.sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: pull_request base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
           else
             base_sha="HEAD^1"
           fi
@@ -283,6 +340,7 @@ jobs:
     timeout-minutes: 30
     env:
       FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
+      PR_BASE_SHA: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.base.sha || '')) || '' }}
     needs: [plan]
     if: needs.plan.outputs.linux_shards != ''
     strategy:
@@ -331,6 +389,23 @@ jobs:
             git cat-file -e "${base_sha}^{commit}"
             if ! git merge-base --is-ancestor "$base_sha" HEAD; then
               echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            base_sha=$(printf '%s' "${PR_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: pull_request requires non-empty pull_request.base.sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: pull_request base_sha ($base_sha) is not an ancestor of HEAD" >&2
               exit 1
             fi
           else
@@ -392,6 +467,7 @@ jobs:
     timeout-minutes: 30
     env:
       FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
+      PR_BASE_SHA: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.base.sha || '')) || '' }}
     needs: [plan]
     if: needs.plan.outputs.macos_shards != ''
     strategy:
@@ -440,6 +516,23 @@ jobs:
             git cat-file -e "${base_sha}^{commit}"
             if ! git merge-base --is-ancestor "$base_sha" HEAD; then
               echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            base_sha=$(printf '%s' "${PR_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: pull_request requires non-empty pull_request.base.sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: pull_request base_sha ($base_sha) is not an ancestor of HEAD" >&2
               exit 1
             fi
           else
@@ -520,7 +613,8 @@ jobs:
     timeout-minutes: 5
     env:
       FM_CI_EXPECTED_HEAD: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.head_sha || '')) || (github.event_name != 'merge_group' && (github.event.pull_request.head.sha || github.sha)) || '' }}
-      EXPECTED_BASE: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || (github.event_name != 'merge_group' && needs.plan.outputs.base_sha) || '' }}
+      PR_BASE_SHA: ${{ (github.event_name == 'pull_request' && (github.event.pull_request.base.sha || '')) || '' }}
+      EXPECTED_BASE: ${{ (github.event_name == 'merge_group' && (github.event.merge_group.base_sha || '')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.sha || '')) || (github.event_name != 'merge_group' && github.event_name != 'pull_request' && needs.plan.outputs.base_sha) || '' }}
     needs:
       - plan
       - contracts-linux
@@ -573,6 +667,23 @@ jobs:
               echo "error: merge_group base_sha ($base_sha) is not an ancestor of HEAD" >&2
               exit 1
             fi
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            base_sha=$(printf '%s' "${PR_BASE_SHA:-}" | tr -d '[:space:]')
+            if [ -z "$base_sha" ]; then
+              echo "error: pull_request requires non-empty pull_request.base.sha" >&2
+              exit 1
+            fi
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              if [ "$(git rev-parse --is-shallow-repository 2>/dev/null || echo false)" = "true" ]; then
+                git fetch --no-tags --unshallow origin 2>/dev/null || git fetch --no-tags --deepen=200 origin 2>/dev/null || true
+              fi
+              git fetch --no-tags origin "$base_sha" 2>/dev/null || true
+            fi
+            git cat-file -e "${base_sha}^{commit}"
+            if ! git merge-base --is-ancestor "$base_sha" HEAD; then
+              echo "error: pull_request base_sha ($base_sha) is not an ancestor of HEAD" >&2
+              exit 1
+            fi
           else
             base_sha=$(printf '%s' "${EXPECTED_BASE:-}" | tr -d '[:space:]')
           fi
@@ -589,6 +700,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_TREE: ${{ needs.plan.outputs.tested_tree }}
           NEEDS_JSON: ${{ toJSON(needs) }}
+          FM_EVENT_NAME: ${{ github.event_name }}
+          FM_PR_NUMBER: ${{ github.event.pull_request.number }}
+          FM_REPOSITORY_ID: ${{ github.event.repository.id }}
+          FM_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          FM_PREVIOUS_BASE_REF: ${{ github.event.changes.base.ref.from }}
+          FM_RUN_ID: ${{ github.run_id }}
+          FM_RUN_ATTEMPT: ${{ github.run_attempt }}
+          FM_EXPECTED_HEAD_COMMIT: ${{ github.sha }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-gate"
@@ -631,6 +750,11 @@ jobs:
               echo "error: merge_group requires non-empty EXPECTED_BASE" >&2
               exit 1
             fi
+          elif [ "${GITHUB_EVENT_NAME:-}" = "pull_request" ]; then
+            if [ -z "$expected_base" ]; then
+              echo "error: pull_request requires non-empty pull_request.base.sha" >&2
+              exit 1
+            fi
           elif [ -z "$expected_base" ]; then
             expected_base=$(git rev-parse 'HEAD^1' 2>/dev/null || true)
           fi
@@ -647,6 +771,13 @@ jobs:
             --expected-head "$FM_CI_EXPECTED_HEAD" \
             --expected-tree "$expected_tree" \
             --expected-base "$expected_base" \
+            --expected-head-commit "${FM_EXPECTED_HEAD_COMMIT:-}" \
+            --event-name "${FM_EVENT_NAME:-}" \
+            --pr-number "${FM_PR_NUMBER:-}" \
+            --repository-id "${FM_REPOSITORY_ID:-}" \
+            --base-ref "${FM_BASE_REF:-}" \
+            --run-id "${FM_RUN_ID:-}" \
+            --run-attempt "${FM_RUN_ATTEMPT:-}" \
             --needs-json "$NEEDS_JSON" \
             --producer-manifest "$manifest_path" \
             --expected-producer-json "$expected_producer_json" \

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Request the missing independent exact-head reads of a green registered PR and merge on a covering PASS.
+"""Request independent exact-head reads and merge only with both review and CI evidence.
 
 Usage (FM_HOME names the absolute home; FM_STATE_OVERRIDE and FM_CONFIG_OVERRIDE select state and config):
   fm-pr-auto-review.py step TASK    one bounded pass for one registered ship task
@@ -25,11 +25,9 @@ A pass for a kind=ship task in mode no-mistakes or direct-PR that records a GitH
      only when the reads still owed did not shrink. A read of an
      older head never stops the live head from being read; once it ends it is marked returned and is
      never recorded, planned or reported;
-  3. stops unless the PR is open, not a draft, mergeable and reported CLEAN or HAS_HOOKS by the forge,
-     every check is green as bin/fm-pr-merge.sh judges one (each check run and each status context on its
-     own, never the aggregate state alone) and every check the base branch requires has reported. This is
-     a fail-closed prefilter for spending a read, never the merge gate: bin/fm-pr-merge.sh re-reads every
-     condition live and stays the only authority;
+  3. for MrGTV-love/firstmate, reviews open non-drafts in parallel with CI, then checks project
+     evidence separately before requesting a merge. Other projects retain the green-before-read
+     prefilter. Only fm-pr-merge.sh judges destination eligibility and final authorization;
   4. asks `fm-review-record.py verify --json`. A qualifying independent-review PASS, including one verify
      carried from an earlier head across a clean base update (its carried_from field), goes to
      bin/fm-pr-merge.sh <task> <url> with no other argument, never an override, waiver or captain word,
@@ -462,15 +460,25 @@ def required_contexts(url, base):
     return names, why
 
 
+def uses_project_gate(url):
+    return url.lower().startswith("https://github.com/mrgtv-love/firstmate/pull/")
+
+
 def ready_reason(url, view):
-    """None when the forge reports the head ready to be read, else why not."""
+    """Only review inputs are needed to begin a parallel review."""
     if str(view.get("state", "")).upper() != "OPEN":
         return "pull request is not open"
     if view.get("isDraft") is not False:
         return "pull request is a draft"
+    if uses_project_gate(url):
+        return None
+    return ci_reason(url, view)
+
+
+def ci_reason(url, view):
     if view.get("mergeable") != "MERGEABLE":
         return f"pull request is {view.get('mergeable') or 'not mergeable'}"
-    if view.get("mergeStateStatus") not in GREEN_STATES:
+    if not uses_project_gate(url) and view.get("mergeStateStatus") not in GREEN_STATES:
         return f"forge merge state is {view.get('mergeStateStatus') or 'unreadable'}, not green"
     rollup = view.get("statusCheckRollup")
     problems = checks_not_green(rollup) if isinstance(rollup, list) else None
@@ -478,6 +486,14 @@ def ready_reason(url, view):
         return "check rollup unreadable"
     for state, name in problems:
         return f"a check is still pending: {name}" if state == "pending" else f"check {name} is not green"
+    if uses_project_gate(url):
+        # Protection and additional required contexts are checked by the merge
+        # command. A working base need not advertise any required contexts.
+        proof = run([sys.executable, str(BIN / "fm_pr_gate.py"), url.rsplit("/", 1)[1],
+                     view["headRefOid"], view.get("baseRefName") or ""])
+        if proof.returncode:
+            return proof.stderr.strip()[:320] or "PR Gate evidence unavailable"
+        return None
     required, why = required_contexts(url, view.get("baseRefName") or "main")
     if why:
         return f"required checks unreadable: {why}"
@@ -1960,7 +1976,10 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     pulled = f"refs/fm-review/pull/{number}/head"
     run(["git", "-C", worktree, "update-ref", "-d", pulled])
-    diff = run([str(BIN / "fm-review-diff.sh"), task], home)
+    diff_args = [str(BIN / "fm-review-diff.sh"), task]
+    if uses_project_gate(url):
+        diff_args.extend(["--base-sha", base])
+    diff = run(diff_args, home)
     if diff.returncode != 0 or not diff.stdout.strip():
         errors = [line for line in diff.stderr.splitlines() if line.startswith("error:")]
         return f"diff unavailable: {(errors[-1] if errors else 'fm-review-diff.sh printed no diff')[:160]}"
@@ -2372,7 +2391,8 @@ def advance(home, task, url, meta, side):
         )
         return
     if is_repair_lane(meta, view):
-        merge_repair_lane(home, task, url, sha, side, meta)
+        if landing_ready(url, view, side):
+            merge_repair_lane(home, task, url, sha, side, meta)
         return
     rv_err = _ensure_rv_clean_for_head(home, task, sha)
     if rv_err:
@@ -2408,7 +2428,8 @@ def advance(home, task, url, meta, side):
             return
         # A PASS verify carried from an earlier head answers the protected-class question for this one:
         # verify proved this head adds no change that read did not see.
-        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+        if landing_ready(url, view, side):
+            merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
         return
     standing = latest_review(home, url)
     if standing and standing.get("head") == sha and standing.get("verdict") == "FAIL":
@@ -2464,7 +2485,8 @@ def advance(home, task, url, meta, side):
         if carry_res == "carried":
             outcome = verify(home, task, url, sha, base)
             if outcome.get("ok") is True and outcome.get("basis") == "independent-review":
-                merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+                if landing_ready(url, view, side):
+                    merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
             else:
                 reason = "dod-registry carryover failed post-record verify"
                 phase(side, sha, "held", reason)
@@ -2527,6 +2549,33 @@ def advance(home, task, url, meta, side):
     side.save()
 
 
+def landing_ready(url, view, side):
+    if not uses_project_gate(url):
+        return True
+    sha, target = view["headRefOid"], view.get("baseRefName")
+    head = side.head(sha)
+    if target and head.get("blocked_target") == target:
+        phase(side, sha, "held", f"review retained; waiting for retarget from {target}")
+        side.save()
+        return False
+    head.pop("blocked_target", None)
+    head["target"] = target
+    reason = ci_reason(url, view)
+    head["ci"] = reason or "PR Gate verified"
+    if reason:
+        phase(side, sha, "waiting", reason)
+        side.save()
+        return False
+    return True
+
+
+def remember_destination_refusal(head, result):
+    target = head.get("target")
+    if target and any(line.startswith("error: WORKING_DESTINATION ") and f" targets {target};" in line
+                      for line in result.stderr.splitlines()):
+        head["blocked_target"] = target
+
+
 def merge_repair_lane(home, task, url, sha, side, meta):
     """Merge a gate-removal repair-lane PR directly once exact-head CI is green, with no review loop."""
     head = side.head(sha)
@@ -2543,6 +2592,7 @@ def merge_repair_lane(home, task, url, sha, side, meta):
         phase(side, sha, "merged", url)
         emit(home, task, side, sha, "merged", f"merged (repair-lane, no review loop): {url} at {sha[:12]}")
         return
+    remember_destination_refusal(head, done)
     detail = ((done.stderr or "") + (done.stdout or "")).strip().splitlines()
     summary = detail[-1][:200] if detail else f"exit {done.returncode}"
     # Retry on the next pass at the ratified review cadence, like every other refused merge.
@@ -2648,7 +2698,7 @@ def merge(home, task, url, sha, side, meta, read_sha):
     output = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
     errors = [line for line in output if line.startswith("error:")]
     reason = (errors[0][6:].strip() if errors else output[-1] if output else f"fm-pr-merge.sh exited {done.returncode}")[:240]
-    # Not terminal and not backed off: the next pass, one interval later, calls the merge gate again.
+    remember_destination_refusal(head, done)
     head["merge"] = {"reason": reason}
     phase(side, sha, "held", f"merge not landed: {reason}")
     emit(home, task, side, sha, f"merge:{hashlib.sha256(reason.encode()).hexdigest()[:12]}", f"held: merge not landed at {sha[:12]}: {reason}",

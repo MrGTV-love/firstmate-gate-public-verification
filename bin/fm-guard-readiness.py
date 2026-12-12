@@ -50,6 +50,15 @@ VALID_SCOPES = {"strict", "standard", "exempt-p12"}
 VALID_EVAL_HOOK_SCOPES = {"strict", "standard"}
 VALID_FAULT_KINDS = {"absent", "unreadable", "failed", "stale", "malformed", "forged"}
 VALID_VERDICTS = {"PASS", "PASS WITH NOTES"}
+DESIGN_CLOSURE_SCHEMA = "fm-design-closure.v1"
+DESIGN_CLOSURE_FIELDS = frozenset({
+    "schema",
+    "record_dir",
+    "review_sha256",
+    "plan_sha256",
+    "design_sha256",
+    "approval_reference",
+})
 HOOK_MODES_REQ = ("intended_event", "nearby_non_event", "failure_and_interruption", "repeat_and_composition", "cost_and_side_effects")
 ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version"})
 HOOK_MANIFEST_EXACT = frozenset({
@@ -1565,6 +1574,80 @@ def _parse_single_header_block(lines, start_idx):
     return fields, idx, started
 
 
+def design_closure_receipt_path(review_bytes):
+    """Resolve the operator design-closure receipt by OS account home from pwd (never $HOME)."""
+    _load_extended_stdlib()
+    pw_dir = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    review_sha = hashlib.sha256(review_bytes).hexdigest()
+    return pw_dir / ".config" / "firstmate" / "design-closures" / f"{review_sha}.json", review_sha
+
+
+def _validate_design_closure(
+    review_bytes, record_dir, expected_plan_sha, expected_design_sha,
+    receipt_snap=None, repo_dir=None,
+):
+    """Validate the detached operator authorization for an exact Round 3/3 review record."""
+    _load_extended_stdlib()
+    if record_dir is None:
+        return ["pre-code-check.md Round 3/3 requires a design-closure receipt but no canonical record directory was supplied"]
+    receipt_path, review_sha = design_closure_receipt_path(review_bytes)
+    try:
+        receipt_real = _canon_path(receipt_path)
+    except OSError as exc:
+        return [f"design closure receipt {receipt_path} cannot be resolved: {exc}"]
+    worker_roots = [str(r) for r in (repo_dir, record_dir) if r]
+    if worker_roots and _is_under_any(receipt_real, worker_roots):
+        return [f"design closure receipt {receipt_path} must resolve outside the worker-writable repo or record directory"]
+    try:
+        if receipt_snap is not None:
+            exists, raw, _, exc, _ = receipt_snap
+            if not exists:
+                raise FileNotFoundError(str(receipt_path))
+            if exc is not None or raw is None:
+                raise exc or OSError("unreadable")
+        else:
+            raw, _ = read_regular_file(receipt_path)
+    except OSError as exc:
+        return [f"design closure receipt {receipt_path} unavailable: {exc}"]
+    ok_custody, custody_err = _check_safe_owner_mode(receipt_path)
+    if not ok_custody:
+        return [f"design closure receipt {receipt_path} failed protected ownership/ancestry check: {custody_err}"]
+    try:
+        obj = strict_json_loads(raw.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        return [f"design closure receipt {receipt_path} is not valid strict JSON: {exc}"]
+    if not isinstance(obj, dict):
+        return [f"design closure receipt {receipt_path} must be a JSON object"]
+    reasons = []
+    if set(obj) != DESIGN_CLOSURE_FIELDS:
+        missing = sorted(DESIGN_CLOSURE_FIELDS - set(obj))
+        unexpected = sorted(set(obj) - DESIGN_CLOSURE_FIELDS)
+        reasons.append(
+            f"design closure receipt {receipt_path} must carry exactly {sorted(DESIGN_CLOSURE_FIELDS)} "
+            f"(missing={missing}, unexpected={unexpected})"
+        )
+        return reasons
+    if obj.get("schema") != DESIGN_CLOSURE_SCHEMA:
+        reasons.append(f"design closure receipt schema must be {DESIGN_CLOSURE_SCHEMA!r}, got {obj.get('schema')!r}")
+    expected_record = _canon_path(record_dir)
+    if obj.get("record_dir") != expected_record:
+        reasons.append(f"design closure receipt record_dir must be canonical record directory {expected_record!r}")
+    if obj.get("review_sha256") != review_sha:
+        reasons.append("design closure receipt review_sha256 does not match the exact pre-code-check.md bytes")
+    plan_val = obj.get("plan_sha256")
+    if not isinstance(plan_val, str) or not SHA256_RE.match(plan_val) or plan_val != expected_plan_sha:
+        reasons.append("design closure receipt plan_sha256 does not match case-plan.json")
+    design_val = obj.get("design_sha256")
+    if not expected_design_sha:
+        reasons.append("design closure receipt cannot bind design.md (unavailable or unreadable)")
+    elif not isinstance(design_val, str) or not SHA256_RE.match(design_val) or design_val != expected_design_sha:
+        reasons.append("design closure receipt design_sha256 does not match design.md")
+    approval = obj.get("approval_reference")
+    if not isinstance(approval, str) or not approval.strip():
+        reasons.append("design closure receipt approval_reference must be a nonblank string")
+    return reasons
+
+
 def parse_pre_code_headers(
     pre_check_path,
     expected_plan_sha,
@@ -1573,8 +1656,17 @@ def parse_pre_code_headers(
     design_snap=None,
     expected_eval_sha=None,
     return_meta=False,
+    record_dir=None,
+    repo_dir=None,
+    closure_snap=None,
 ):
-    """Parse 1-round or append-only 2-round (Round 1/2 -> Round 2/2) pre-code-check.md."""
+    """Parse ordinary 1/2 or append-only 1/2 -> 2/2, plus an authorized exact 1/2 FAIL -> 2/2 FAIL -> 3/3 PASS closure.
+
+    A Round 3/3 closure is accepted only with a detached operator receipt under
+    <pwd home>/.config/firstmate/design-closures/<review sha>.json that binds the exact
+    review bytes, canonical record directory, current plan and design hashes, schema,
+    and a nonblank approval reference.
+    """
     _load_extended_stdlib()
     def _ret(reasons_list, models_list, mtime_val, extra=None):
         if return_meta:
@@ -1617,6 +1709,17 @@ def parse_pre_code_headers(
 
     reasons = []
     rounds_to_check = []
+    closure_round = False
+    header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
+    append_message = "pre-code-check.md only permits append-only Round 1/2 followed by Round 2/2"
+    closure_message = "pre-code-check.md only permits an authorized design closure as exact Round 1/2 FAIL, Round 2/2 FAIL, Round 3/3 PASS"
+
+    def _block_start(marker_idx, lower_bound):
+        start = marker_idx
+        while start > lower_bound and lines[start - 1].strip() and header_re.match(lines[start - 1]):
+            start -= 1
+        return start
+
     if r1_started and r1_fields["round"]:
         if len(r1_fields["round"]) != 1:
             return _ret(["pre-code-check.md Round 1 header has duplicate Round: lines"], [], check_mtime)
@@ -1626,18 +1729,29 @@ def parse_pre_code_headers(
         if not round_markers:
             rounds_to_check.append((1, r1_fields, lines[r1_body_start:], True))
         else:
-            if len(round_markers) > 1 or round_markers[0][1] != 2 or round_markers[0][2] != 2:
-                return _ret(["pre-code-check.md only permits append-only Round 1/2 followed by Round 2/2"], [], check_mtime)
-            r2_marker = round_markers[0][0]
-            header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Eval-Plan-SHA256|Design-SHA256|Round):\s*(.+?)\s*$", re.IGNORECASE)
-            r2_start = r2_marker
-            while r2_start > r1_body_start and lines[r2_start - 1].strip() and header_re.match(lines[r2_start - 1]):
-                r2_start -= 1
-            rounds_to_check.append((1, r1_fields, lines[r1_body_start:r2_start], False))
+            if len(round_markers) > 2 or round_markers[0][1] != 2 or round_markers[0][2] != 2:
+                return _ret([append_message], [], check_mtime)
+            r2_start = _block_start(round_markers[0][0], r1_body_start)
             r2_fields, r2_body_start, r2_started = _parse_single_header_block(lines, r2_start)
             if not r2_started or len(r2_fields["round"]) != 1:
                 return _ret(["pre-code-check.md Round 2/2 header block malformed"], [], check_mtime)
-            rounds_to_check.append((2, r2_fields, lines[r2_body_start:], True))
+            if len(round_markers) == 1:
+                rounds_to_check.append((1, r1_fields, lines[r1_body_start:r2_start], False))
+                rounds_to_check.append((2, r2_fields, lines[r2_body_start:], True))
+            else:
+                if round_markers[1][1] != 3 or round_markers[1][2] != 3:
+                    return _ret([closure_message], [], check_mtime)
+                r3_marker = round_markers[1][0]
+                if r3_marker <= r2_body_start:
+                    return _ret([closure_message], [], check_mtime)
+                r3_start = _block_start(r3_marker, r2_body_start)
+                r3_fields, r3_body_start, r3_started = _parse_single_header_block(lines, r3_start)
+                if not r3_started or len(r3_fields["round"]) != 1:
+                    return _ret(["pre-code-check.md Round 3/3 header block malformed"], [], check_mtime)
+                rounds_to_check.append((1, r1_fields, lines[r1_body_start:r2_start], False))
+                rounds_to_check.append((2, r2_fields, lines[r2_body_start:r3_start], False))
+                rounds_to_check.append((3, r3_fields, lines[r3_body_start:], True))
+                closure_round = True
     else:
         if round_markers:
             return _ret(["pre-code-check.md cannot append Round 2/2 without leading Round: 1/2 header"], [], check_mtime)
@@ -1646,6 +1760,7 @@ def parse_pre_code_headers(
     auth_models = []
     auth_verdict = None
     auth_round = 1
+    expected_design_sha = None
     for rnum, fields, body_lines, is_final in rounds_to_check:
         models = fields["model"]
         h_verdicts = [v.upper() for v in fields["verdict"]]
@@ -1667,6 +1782,13 @@ def parse_pre_code_headers(
             bad = [v for v in all_v if v not in allowed_v]
             if bad or len(set(all_v)) > 1:
                 reasons.append(f"pre-code-check.md has invalid or conflicting Verdict headers: {all_v}")
+        if closure_round:
+            want = {1: "FAIL", 2: "FAIL", 3: "PASS"}.get(rnum)
+            got = h_verdicts + b_verdicts
+            if want and (not got or any(v != want for v in got)):
+                reasons.append(
+                    f"pre-code-check.md authorized design closure requires Round {rnum} verdict exactly {want}, got {got}"
+                )
         if is_final:
             if not p_shas or len(set(p_shas)) != 1 or (expected_plan_sha and p_shas[0] != expected_plan_sha):
                 reasons.append("pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json")
@@ -1683,6 +1805,7 @@ def parse_pre_code_headers(
                     else:
                         dbytes, _ = read_regular_file(design_path)
                     exp_d = hashlib.sha256(dbytes).hexdigest()
+                    expected_design_sha = exp_d
                     if not d_shas or len(set(d_shas)) != 1 or d_shas[0] != exp_d:
                         reasons.append("pre-code-check.md Design-SHA256 header missing or does not match design.md")
                 except OSError as exc:
@@ -1692,8 +1815,13 @@ def parse_pre_code_headers(
             auth_round = rnum
         else:
             if not p_shas or any(not SHA256_RE.match(s) for s in p_shas):
-                reasons.append("pre-code-check.md Round 1 Plan-SHA256 header missing or invalid")
-    return _ret(reasons, auth_models, check_mtime, {"round": auth_round, "verdict": auth_verdict})
+                reasons.append(f"pre-code-check.md Round {rnum} Plan-SHA256 header missing or invalid")
+    if closure_round:
+        reasons.extend(_validate_design_closure(
+            raw, record_dir, expected_plan_sha, expected_design_sha,
+            receipt_snap=closure_snap, repo_dir=repo_dir,
+        ))
+    return _ret(reasons, auth_models, check_mtime, {"round": auth_round, "verdict": auth_verdict, "closure_round": closure_round})
 
 
 def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
@@ -2859,6 +2987,16 @@ def verify_readiness_snapshot(
             "readiness": "readiness.json",
         }
         for key, exp_val in (snap.get("input_digests") or {}).items():
+            if key == "closure_receipt":
+                try:
+                    review_bytes, _ = read_regular_file(live_root / "pre-code-check.md")
+                    receipt_path, _ = design_closure_receipt_path(review_bytes)
+                    _, _, _, _, live_val = snapshot_input(receipt_path, False)
+                except OSError as exc:
+                    return [f"live design closure receipt changed after readiness snapshot was frozen ({exc})"]
+                if live_val != exp_val:
+                    return ["live design closure receipt changed after readiness snapshot was frozen"]
+                continue
             if key not in file_map:
                 continue
             _, _, _, _, live_val = snapshot_input(live_root / file_map[key], include_mtime=key in ("case_plan_sha", "pre_code_check"))
@@ -3031,6 +3169,16 @@ def run_check(args):
     sha_snap = get_snap("case_plan_sha")
     design_snap = get_snap("design")
     pre_check_snap = get_snap("pre_code_check")
+    closure_snap = None
+    if pre_check_snap[0] and pre_check_snap[3] is None and pre_check_snap[1] is not None:
+        if re.search(rb"(?im)^Round:\s*3\s*/\s*3\s*\r?$", pre_check_snap[1]):
+            try:
+                closure_receipt_path, _ = design_closure_receipt_path(pre_check_snap[1])
+            except OSError:
+                closure_receipt_path = None
+            if closure_receipt_path is not None:
+                input_paths["closure_receipt"] = (closure_receipt_path, False)
+                closure_snap = get_snap("closure_receipt")
     config_snap = get_snap("config")
     if "eval" in active_rows:
         get_snap("eval_plan")
@@ -3102,7 +3250,7 @@ def run_check(args):
 
     check_reasons, reviewer_models, check_mtime = parse_pre_code_headers(
         pre_check_path, plan_sha, design_path, check_snap=pre_check_snap, design_snap=design_snap,
-        expected_eval_sha=eval_sha,
+        expected_eval_sha=eval_sha, record_dir=record_dir, repo_dir=repo_dir, closure_snap=closure_snap,
     )
     reasons.extend(check_reasons)
 
@@ -3403,8 +3551,11 @@ def run_pre_code_check(args):
         tmp_check = staging / "pre-code-check.md"
         _atomic_write_readonly(tmp_check, combined_md.encode("utf-8"), mode=0o600)
         p_reasons, p_models, _, p_meta = parse_pre_code_headers(
-            tmp_check, plan_sha, staging / "design.md", expected_eval_sha=eval_sha, return_meta=True
+            tmp_check, plan_sha, staging / "design.md", expected_eval_sha=eval_sha, return_meta=True,
+            record_dir=record_dir, repo_dir=repo_dir,
         )
+        if p_meta.get("closure_round"):
+            return {"ok": False, "reason": "automatic Round 3/3 design-closure generation is not permitted; author the exact record and install the operator receipt manually"}
         if p_reasons and p_meta.get("verdict") != "FAIL":
             return {"ok": False, "reason": "; ".join(p_reasons)}
         if p_meta.get("verdict") in VALID_VERDICTS and ({derive_model_family(m) for m in p_models} != {derive_model_family(m) for m in served}):

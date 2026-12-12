@@ -1,0 +1,20 @@
+# PROVISIONING TEMPLATE - do not ship this file as .github/CODEOWNERS unchanged.
+#
+# Copy this file to .github/CODEOWNERS on the protected base and replace each
+# @OWNER placeholder with an authorized human login, or an @org/team slug whose
+# active members are authorized humans.  The merge-time policy reads the base
+# copy, requires a current approval from one of these owners for every
+# protected path, and refuses landing while an owner is missing or unresolvable.
+#
+# The configured human approver in the home's config/fm_pr_policy.json must own
+# the path it approves and must be distinct from the PR author and automation.
+# If the only owner would be the PR author, provision a separate eligible human
+# reviewer or publish from a distinct author identity before landing.
+#
+# These paths are the enforcement, evidence and ownership dependencies.  Keep
+# the list aligned with .github/**, ci/** and bin/fm-* / bin/fm_* rather than
+# widening unrelated paths.
+/.github/ @OWNER
+/ci/ @OWNER
+/bin/fm-* @OWNER
+/bin/fm_* @OWNER

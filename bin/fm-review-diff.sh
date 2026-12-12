@@ -23,7 +23,8 @@
 # valid git branch name is refused instead of taking that fallback, the same
 # refusal fm-merge-local.sh applies, so a corrupt meta record can never turn a
 # review into a diff of the wrong content.
-# Usage: fm-review-diff.sh <task-id> [--stat]
+# Usage: fm-review-diff.sh <task-id> [--stat | --base-sha SHA]
+#   --base-sha compares with the live PR base already fetched by the reviewer.
 #   --stat prints only the stat summary; default prints stat summary plus full diff.
 set -eu
 
@@ -34,7 +35,7 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 "$FM_ROOT/bin/fm-guard.sh" || true
 
 usage() {
-  echo "usage: fm-review-diff.sh <task-id> [--stat]" >&2
+  echo "usage: fm-review-diff.sh <task-id> [--stat | --base-sha SHA]" >&2
 }
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
@@ -45,7 +46,12 @@ fi
 ID=${1:-}
 [ -n "$ID" ] || { usage; exit 1; }
 STAT_ONLY=false
+BASE_SHA=
 case "${2:-}" in
+  --base-sha)
+    [[ "${3:-}" =~ ^[0-9a-f]{40}$ ]] || { usage; exit 1; }
+    BASE_SHA=$3
+    shift ;;
   '') ;;
   --stat) STAT_ONLY=true ;;
   *) usage; exit 1 ;;
@@ -78,8 +84,10 @@ default_branch() {
   return 1
 }
 
-DEFAULT=$(grep '^base_branch=' "$META" | cut -d= -f2- || true)
-[ -n "$DEFAULT" ] || DEFAULT=$(default_branch) || { echo "error: cannot determine default branch for $PROJ; expected origin/HEAD, main, or master" >&2; exit 1; }
+if [ -z "$BASE_SHA" ]; then
+  DEFAULT=$(grep '^base_branch=' "$META" | cut -d= -f2- || true)
+  [ -n "$DEFAULT" ] || DEFAULT=$(default_branch) || { echo "error: cannot determine default branch for $PROJ; expected origin/HEAD, main, or master" >&2; exit 1; }
+fi
 
 BRANCH=$(grep '^branch=' "$META" | cut -d= -f2- || true)
 [ -n "$BRANCH" ] || BRANCH="fm/$ID"
@@ -157,7 +165,9 @@ if [ -n "$PR_URL" ]; then
   fi
 fi
 
-if git -C "$PROJ" remote get-url origin >/dev/null 2>&1; then
+if [ -n "$BASE_SHA" ]; then
+  BASE=$BASE_SHA
+elif git -C "$PROJ" remote get-url origin >/dev/null 2>&1; then
   # Update the remote-tracking ref itself; a bare single-branch fetch can leave
   # origin/<default> stale on some Git versions and only refresh FETCH_HEAD.
   git -C "$WT" fetch origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT" --quiet

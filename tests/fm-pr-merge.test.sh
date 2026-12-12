@@ -1881,12 +1881,63 @@ test_repair_clone_routes_to_main() {
 
   landing_home_config "$main" github.com/mrgtv-love/firstmate
   main_landing_task "$main" task-x1
-  rc=0
-  FM_TEST_CODE_ROOT="$main" FM_TEST_HOME="$main" FM_TEST_STATE="$main/state" \
-    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "Main lands the repair PR: $(cat "$case_dir/stderr")"
-  assert_logged_gh_merge "$case_dir" 303 MrGTV-love/firstmate --squash
-  pass 'a standalone repair clone hands its PR to Main, which lands it'
+  local base scenario
+  base=$(cat "$case_dir/github-base")
+  git clone -q --bare "$main" "$case_dir/fixture.git"
+  git -C "$case_dir/fixture.git" update-ref refs/heads/main "$base"
+  git -C "$case_dir/fixture.git" update-ref refs/heads/repair/parent "$base"
+  python3 "$ROOT/ci/tests/test_pr_gate_evidence.py" "$case_dir"
+  mv "$case_dir/fakebin/gh" "$case_dir/fakebin/gh-legacy"
+  cat > "$case_dir/fakebin/gh" <<'SH'
+#!/usr/bin/env bash
+set -eu
+dir=${FM_TEST_GH_LOG%/*}
+case "$1 $2" in
+  'api --hostname')
+    [ "$3" = github.com ] || exit 9
+    if [[ $4 == */artifacts/12/zip ]]; then exec cat "$dir/verdict.zip"; fi
+    key=$4
+    if [[ ${GH_CONFIG_DIR:-} == */fm-pr-policy-gh ]]; then
+      key="inspect:$key"
+    fi
+    if ! jq -ce --arg key "$key" '.[$key] // empty' "$dir/response.json"; then
+      echo 'HTTP 404' >&2
+      exit 1
+    fi
+    exit 0 ;;
+  'pr merge')
+    [[ ${GH_CONFIG_DIR:-} != */fm-pr-policy-gh ]] || exit 9
+    git -C "$dir/fixture.git" update-ref refs/heads/main "$(cat "$dir/github-head")" "$(cat "$dir/github-base")" ;;
+esac
+exec "$dir/fakebin/gh-legacy" "$@"
+SH
+  chmod +x "$case_dir/fakebin/gh"
+  for scenario in missing skipped unapproved bypass wrong-inspector valid; do
+    jq --arg mode "$scenario" 'with_entries(
+      if $mode == "missing" and (.key | contains("workflows/pr-gate.yml/runs")) then
+        .value = [{"total_count":0,"workflow_runs":[]}]
+      elif $mode == "skipped" and (.key | endswith("check-runs/27")) then .value.conclusion = "skipped"
+      elif $mode == "unapproved" and (.key | contains("/reviews?")) then .value = [[]]
+      elif $mode == "wrong-inspector" and .key == "inspect:user" then .value.id += 1
+      elif $mode == "bypass" and (.key | startswith("inspect:") and contains("/rulesets?")) then
+        .value[0][0].bypass_actors = [{"actor_type":"RepositoryRole","bypass_mode":"always"}]
+      else . end)' "$case_dir/api.json" > "$case_dir/response.json"
+    rc=0
+    FM_TEST_CODE_ROOT="$main" FM_TEST_HOME="$main" FM_TEST_STATE="$main/state" \
+      run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    if [ "$scenario" != valid ]; then
+      expect_code 1 "$rc" "$scenario: must not land: $(cat "$case_dir/stderr")"
+      assert_grep 'PR Gate' "$case_dir/stderr" "$scenario: refusal should name the failed requirement: $(cat "$case_dir/stderr")"
+      assert_no_grep 'pr merge ' "$case_dir/gh.log" "$scenario: must not submit"
+      [ "$(git -C "$case_dir/fixture.git" rev-parse main)" = "$base" ] || fail "$scenario moved main"
+    else
+      expect_code 0 "$rc" "Main lands the verified repair PR: $(cat "$case_dir/stderr")"
+      assert_logged_gh_merge "$case_dir" 303 MrGTV-love/firstmate --squash
+      [ "$(git -C "$case_dir/fixture.git" rev-parse main)" = "$head" ] || fail 'main did not advance'
+    fi
+    [ "$(git -C "$case_dir/fixture.git" rev-parse repair/parent)" = "$base" ] || fail 'working ref moved'
+  done
+  pass 'only Main with project CI, no bypass and current owner approval lands a repair'
 }
 
 test_main_scope_routes_standalone_clones() {
@@ -2201,8 +2252,30 @@ test_auto_review_green_uncovered_pr_is_read_recorded_and_merged() {
   pass "a green uncovered PR gets one read with its pack, a recorded PASS and one merge through fm-pr-merge.sh"
 }
 
+assert_stacked_review_while_ci_pending() {
+    local AUTO_URL=https://github.com/MrGTV-love/firstmate/pull/9
+    local case_dir target
+    case_dir=$(auto_case parallel-stack)
+    jq --arg base "$(cat "$case_dir/github-base")" '.baseRefName = "repair/parent" |
+      .baseRefOid = $base | .mergeStateStatus = "BLOCKED" | .statusCheckRollup[0].status = "IN_PROGRESS"' \
+      "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
+    auto_step "$case_dir"
+    auto_wait "$case_dir"
+    auto_step "$case_dir"
+    expect_code 1 "$(auto_reviews "$case_dir")" "pending CI must not delay independent review: $(auto_state "$case_dir")"
+    for target in repair/parent main; do
+      jq --arg target "$target" '.baseRefName = $target | .mergeStateStatus = "CLEAN" |
+        .statusCheckRollup[0] += {"name":"Socket","status":"COMPLETED","conclusion":"SUCCESS"}' \
+        "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
+      auto_step "$case_dir"
+      expect_code 1 "$(auto_calls "$case_dir")" "$target: do not repeat a qualifying read"
+      expect_code 0 "$(auto_merges "$case_dir")" "$target: Socket is not PR evidence"
+    done
+}
+
 test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
   local scenario case_dir sha
+  assert_stacked_review_while_ci_pending
   for scenario in draft red pending unreported conflicting unregistered local-only closed covered-by-captain-word stale-diff; do
     case_dir=$(auto_case "none-$scenario")
     case $scenario in

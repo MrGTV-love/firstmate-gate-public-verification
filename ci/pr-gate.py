@@ -89,6 +89,29 @@ class PolicyRefusalError(Exception):
 def is_merge_group_event() -> bool:
     return os.environ.get("GITHUB_EVENT_NAME", "").strip() == "merge_group"
 
+
+def current_event_name() -> str:
+    return os.environ.get("GITHUB_EVENT_NAME", "").strip()
+
+
+def is_pull_request_event() -> bool:
+    return current_event_name() == "pull_request"
+
+
+def _coalesce_text(*values: Any) -> str:
+    for value in values:
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _strict_int(value: Any) -> Optional[int]:
+    if _is_strict_int(value):
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        return int(value.strip())
+    return None
+
 # Subprocess / security-boundary companion suites that must run alongside critical
 # entrypoints (closes CC1/CC4 multi-hop escapes without widening to the full suite).
 CRITICAL_COMPANION_TESTS: Dict[str, Tuple[str, ...]] = {
@@ -216,6 +239,14 @@ def validate_expected_head(head_commit: str) -> str:
                 f"merge_group FM_CI_EXPECTED_HEAD ({raw_head}) != HEAD ({head_commit})"
             )
         return raw_head
+    if is_pull_request_event():
+        if raw_head is None or not raw_head.strip():
+            return ""
+        if raw_head != raw_head.strip() or not HEX40_RE.match(raw_head):
+            raise PolicyRefusalError(
+                f"pull_request FM_CI_EXPECTED_HEAD must be an exact 40-hex PR head SHA, got {raw_head!r}"
+            )
+        return raw_head
     if raw_head is not None and raw_head.strip():
         return raw_head.strip()
     return ""
@@ -239,6 +270,7 @@ def verify_base_ancestry(repo: Path, base_sha: str, head_commit: str = "HEAD") -
 
 def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
     merge_group = is_merge_group_event()
+    pull_request = is_pull_request_event()
     rc, out, err = run_git(repo, ["rev-parse", "HEAD"])
     if rc != 0:
         raise RuntimeError(f"failed to resolve HEAD: {err.strip()}")
@@ -281,18 +313,48 @@ def resolve_git_identity(repo: Path, base_ref: Optional[str]) -> Dict[str, str]:
             raise ValueError(f"cannot resolve --base ref '{base_ref}': {berr.strip()}")
         base_sha = bout.strip()
     elif base_ref is not None and base_ref.strip():
-        brc, bout, berr = run_git(repo, ["rev-parse", "--verify", f"{base_ref}^{{commit}}"])
+        base_ref_stripped = base_ref.strip()
+        if pull_request and env_head and base_ref_stripped in ("HEAD^1", "HEAD~1", "HEAD^", "HEAD"):
+            raise PolicyRefusalError(
+                "pull_request verification requires pull_request.base.sha, not a relative or guessed base"
+            )
+        brc, bout, berr = run_git(repo, ["rev-parse", "--verify", f"{base_ref_stripped}^{{commit}}"])
         if brc == 127:
             raise RuntimeError(f"git rev-parse execution failed: {berr.strip()}")
         if brc != 0 or not bout.strip():
-            raise ValueError(f"cannot resolve --base ref '{base_ref}': {berr.strip()}")
+            raise ValueError(f"cannot resolve --base ref '{base_ref_stripped}': {berr.strip()}")
         base_sha = bout.strip()
     elif base_ref is not None:
         raise ValueError("--base cannot be empty or whitespace")
+    elif pull_request:
+        raise ValueError(
+            "pull_request requires an explicit non-empty --base commit from pull_request.base.sha"
+        )
     else:
         base_sha = default_base
 
     merge_base = verify_base_ancestry(repo, base_sha, head_commit)
+
+    if pull_request and env_head:
+        if not HEX40_RE.match(base_sha):
+            raise PolicyRefusalError(
+                f"pull_request base must be an exact 40-hex SHA, got {base_sha!r}"
+            )
+        if is_merge_commit != "true" or len(parents) != 2:
+            raise PolicyRefusalError(
+                "pull_request verification requires the synthetic merge commit (exactly two parents)"
+            )
+        if parents[0] != base_sha:
+            raise PolicyRefusalError(
+                f"pull_request merge parent 1 ({parents[0]}) != pull_request.base.sha ({base_sha})"
+            )
+        if parents[1] != env_head:
+            raise PolicyRefusalError(
+                f"pull_request merge parent 2 ({parents[1]}) != pull_request.head.sha ({env_head})"
+            )
+        if base_sha == env_head:
+            raise PolicyRefusalError("pull_request base and head must differ")
+        pr_head_sha = env_head
 
     return {
         "head_commit": head_commit,
@@ -1219,12 +1281,21 @@ def run_plan_policy_checks(repo: Path, plan: Dict[str, Any]) -> List[Dict[str, A
             run_subprocess_check(
                 "policy:pr-gate-self-tests",
                 "CC4",
-                [sys.executable, "-m", "unittest", "ci/tests/test_pr_gate.py"],
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    "ci/tests",
+                    "-p",
+                    "test_pr_gate*.py",
+                ],
                 repo,
                 "PRODUCT_DEFECT",
                 timeout_s=120,
                 fail_on_skip=True,
-                remediation="Fix failing unit tests in ci/tests/test_pr_gate.py",
+                remediation="Fix failing unit tests in ci/tests/test_pr_gate*.py",
             )
         )
 
@@ -1700,6 +1771,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         gh_lines = [
             f"tested_tree={plan['git']['tested_tree']}",
             f"base_sha={plan['git']['base_sha']}",
+            f"head_commit={plan['git']['head_commit']}",
             f"pr_head_sha={plan['git']['pr_head_sha']}",
             f"linux_shards={_compact_shards(plan['linux_shards'])}",
             f"macos_shards={_compact_shards(plan['macos_shards'])}",
@@ -2012,6 +2084,130 @@ def verify_lane_identity(
     return findings
 
 
+KNOWN_EVENT_NAMES = frozenset({"pull_request", "merge_group", "workflow_dispatch"})
+PR_REQUIRED_GIT_FIELDS = ("head_commit", "tested_tree", "base_sha", "pr_head_sha")
+
+
+def derive_planned_lanes(plan: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Derive required changed lanes from the plan's validated shard matrices."""
+    lanes: List[str] = []
+    errors: List[str] = []
+    for key, prefix in (("linux_shards", "changed-linux"), ("macos_shards", "changed-macos")):
+        shards = plan.get(key)
+        if not isinstance(shards, list):
+            errors.append(f"plan.{key} must be a list")
+            continue
+        for idx, shard in enumerate(shards):
+            if not isinstance(shard, dict):
+                errors.append(f"plan.{key}[{idx}] must be an object")
+                continue
+            lane_id = shard.get("lane_id")
+            if not isinstance(lane_id, str) or not lane_id or lane_id != lane_id.strip():
+                errors.append(f"plan.{key}[{idx}].lane_id must be a non-empty stripped string")
+                continue
+            units = shard.get("units")
+            if not isinstance(units, list) or any(
+                not isinstance(unit, str) or not unit for unit in units
+            ):
+                errors.append(f"plan.{key}[{idx}].units must be a list of non-empty strings")
+            lane = f"{prefix}-{lane_id}"
+            if lane in lanes:
+                errors.append(f"plan.{key} contains duplicate lane_id {lane_id!r}")
+                continue
+            lanes.append(lane)
+    return lanes, errors
+
+
+def resolve_event_metadata(
+    args: argparse.Namespace, git_id: Dict[str, Any]
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Bind the terminal verdict to the actual GitHub event context.
+
+    Hosted runs set FM_EVENT_NAME/FM_PR_NUMBER/FM_REPOSITORY_ID/FM_BASE_REF/
+    FM_RUN_ID/FM_RUN_ATTEMPT from github.* expressions. Local or non-hosted
+    invocations leave those unset and keep the pre-existing verdict shape.
+    """
+    checks: List[Dict[str, Any]] = []
+
+    def _make(field: str, message: str) -> None:
+        checks.append(
+            make_check(
+                f"gate:event-{field}",
+                "CC4",
+                "POLICY_REFUSAL",
+                0,
+                "aggregate",
+                message,
+                "Bind the terminal verdict to the real GitHub event context",
+            )
+        )
+
+    event_name = _coalesce_text(
+        getattr(args, "event_name", None), os.environ.get("FM_EVENT_NAME", "")
+    )
+    if not event_name:
+        return {}, checks
+    if event_name not in KNOWN_EVENT_NAMES:
+        _make("name-invalid", f"unsupported event_name {event_name!r}")
+        return {}, checks
+    pull_request = event_name == "pull_request"
+    metadata: Dict[str, Any] = {"event_name": event_name}
+    if pull_request and os.environ.get("FM_PREVIOUS_BASE_REF"):
+        metadata["previous_base_ref"] = os.environ["FM_PREVIOUS_BASE_REF"]
+
+    def _int_field(attr: str, env_name: str, required: bool, minimum: int = 1) -> Optional[int]:
+        raw = getattr(args, attr, None)
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            raw = os.environ.get(env_name, "")
+        value = _strict_int(raw)
+        if value is None or value < minimum:
+            if required or (isinstance(raw, str) and raw.strip()):
+                _make(attr, f"{event_name} final verdict requires integer {attr} >= {minimum}, got {raw!r}")
+            return None
+        return value
+
+    run_id = _int_field("run_id", "FM_RUN_ID", required=pull_request)
+    run_attempt = _int_field("run_attempt", "FM_RUN_ATTEMPT", required=pull_request)
+    if run_id is not None:
+        metadata["run_id"] = run_id
+    if run_attempt is not None:
+        metadata["run_attempt"] = run_attempt
+
+    raw_base_ref = _coalesce_text(
+        getattr(args, "base_ref", None), os.environ.get("FM_BASE_REF", "")
+    )
+    if raw_base_ref:
+        if raw_base_ref != raw_base_ref.strip() or any(c.isspace() for c in raw_base_ref):
+            _make("base-ref", f"base_ref must be a raw branch name without whitespace, got {raw_base_ref!r}")
+        elif raw_base_ref.startswith("refs/"):
+            _make("base-ref", f"base_ref must be the raw branch name, got {raw_base_ref!r}")
+        else:
+            metadata["base_ref"] = raw_base_ref
+    elif pull_request:
+        _make("base-ref", "pull_request final verdict requires pull_request.base.ref")
+
+    pr_number = _int_field("pr_number", "FM_PR_NUMBER", required=pull_request) if pull_request else None
+    repository_id = (
+        _int_field("repository_id", "FM_REPOSITORY_ID", required=pull_request)
+        if pull_request
+        else None
+    )
+    if pr_number is not None:
+        metadata["pr_number"] = pr_number
+    if repository_id is not None:
+        metadata["repository_id"] = repository_id
+
+    if pull_request:
+        for field in PR_REQUIRED_GIT_FIELDS:
+            value = git_id.get(field)
+            if not isinstance(value, str) or not HEX40_RE.match(value):
+                _make(
+                    f"git-{field}",
+                    f"pull_request final verdict requires exact 40-hex git.{field}, got {value!r}",
+                )
+    return metadata, checks
+
+
 def cmd_aggregate(args: argparse.Namespace) -> int:
     t0 = time.monotonic()
     checks: List[Dict[str, Any]] = []
@@ -2109,7 +2305,21 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                 )
             )
 
+    planned_lanes: List[str] = []
     if plan is not None:
+        planned_lanes, lane_errors = derive_planned_lanes(plan)
+        for err in lane_errors:
+            checks.append(
+                make_check(
+                    "gate:plan-shards-invalid",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "aggregate",
+                    f"invalid plan shard matrix: {err}",
+                    "Regenerate plan.json from ci/pr-gate.py plan",
+                )
+            )
         raw_req = plan.get("required_lanes")
         if not isinstance(raw_req, list):
             checks.append(
@@ -2136,6 +2346,9 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     )
                 )
             required_lanes = list(ALWAYS_REQUIRED_LANES)
+            for lane in planned_lanes:
+                if lane not in required_lanes:
+                    required_lanes.append(lane)
         else:
             bad_entries = [x for x in raw_req if not isinstance(x, str) or not x]
             if bad_entries:
@@ -2163,22 +2376,76 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                             "Mandatory lanes (plan-policy, contracts-linux, contracts-macos) cannot be omitted",
                         )
                     )
-            merged_lanes: List[str] = list(ALWAYS_REQUIRED_LANES)
+            for lane in planned_lanes:
+                if lane not in raw_req:
+                    checks.append(
+                        make_check(
+                            f"gate:plan-missing-planned-{lane}",
+                            "CC4",
+                            "POLICY_REFUSAL",
+                            0,
+                            "aggregate",
+                            f"plan.required_lanes omits planned lane '{lane}' proven by its shard matrix",
+                            "Planned shards must appear in required_lanes so their verdicts are mandatory",
+                        )
+                    )
             for item in raw_req:
+                if (
+                    isinstance(item, str)
+                    and item.startswith("changed-")
+                    and item not in planned_lanes
+                ):
+                    checks.append(
+                        make_check(
+                            f"gate:plan-unexpected-{item}",
+                            "CC4",
+                            "POLICY_REFUSAL",
+                            0,
+                            "aggregate",
+                            f"plan.required_lanes declares lane '{item}' with no matching shard matrix",
+                            "Only lanes derived from the validated plan shards may be required",
+                        )
+                    )
+            merged_lanes: List[str] = list(ALWAYS_REQUIRED_LANES)
+            for item in [*raw_req, *planned_lanes]:
                 if isinstance(item, str) and item and item not in merged_lanes:
                     merged_lanes.append(item)
             required_lanes = merged_lanes
 
     expected_head = args.expected_head or git_id.get("pr_head_sha", "")
-    expected_head_commit = (
-        expected_head
-        if merge_group
-        else (
-            (git_id.get("head_commit", "") or expected_head)
-            if (args.expected_head or git_id.get("head_commit") == git_id.get("pr_head_sha"))
-            else ""
-        )
+    requested_head_commit = _coalesce_text(
+        getattr(args, "expected_head_commit", None),
+        os.environ.get("FM_EXPECTED_HEAD_COMMIT", ""),
     )
+    if requested_head_commit and not HEX40_RE.match(requested_head_commit):
+        checks.append(
+            make_check(
+                "gate:expected-head-commit-invalid",
+                "CC4",
+                "POLICY_REFUSAL",
+                0,
+                "aggregate",
+                f"--expected-head-commit must be an exact 40-hex SHA, got {requested_head_commit!r}",
+            )
+        )
+        requested_head_commit = ""
+    if merge_group:
+        if requested_head_commit and expected_head and requested_head_commit != expected_head:
+            checks.append(
+                make_check(
+                    "gate:expected-head-commit-mismatch",
+                    "CC4",
+                    "POLICY_REFUSAL",
+                    0,
+                    "aggregate",
+                    f"--expected-head-commit ({requested_head_commit}) != merge_group head ({expected_head})",
+                )
+            )
+        expected_head_commit = expected_head
+    else:
+        expected_head_commit = (
+            requested_head_commit or git_id.get("head_commit", "") or expected_head
+        )
     expected_tree = args.expected_tree or git_id.get("tested_tree", "")
     expected_base = args.expected_base or git_id.get("base_sha", "")
     expected_merge_base = git_id.get("merge_base", "") or expected_base
@@ -2198,7 +2465,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     f"plan pr_head_sha {plan_git.get('pr_head_sha')} != expected {expected_head}",
                 )
             )
-        if merge_group and expected_head and plan_git.get("head_commit") != expected_head:
+        if expected_head_commit and plan_git.get("head_commit") != expected_head_commit:
             checks.append(
                 make_check(
                     "gate:plan-head-commit-binding",
@@ -2206,7 +2473,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                     "POLICY_REFUSAL",
                     0,
                     "aggregate",
-                    f"plan head_commit {plan_git.get('head_commit')} != expected {expected_head}",
+                    f"plan head_commit {plan_git.get('head_commit')} != expected {expected_head_commit}",
                 )
             )
         if expected_tree and plan_git.get("tested_tree") != expected_tree:
@@ -2438,6 +2705,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
 
         lane_explicit_non_pass[req_lane] = has_non_pass_child
 
+    mandatory_jobs = {"plan", "contracts-linux", "contracts-macos"}
     if args.needs_json:
         try:
             needs = json.loads(args.needs_json)
@@ -2456,31 +2724,85 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
             )
             needs = {}
 
-        mandatory_jobs = {"plan", "contracts-linux", "contracts-macos"}
+        known_jobs: Dict[str, List[str]] = {
+            "plan": ["plan-policy"],
+            "contracts-linux": ["contracts-linux"],
+            "contracts-macos": ["contracts-macos"],
+            "changed-linux": [
+                lane for lane in required_lanes if lane.startswith("changed-linux-")
+            ],
+            "changed-macos": [
+                lane for lane in required_lanes if lane.startswith("changed-macos-")
+            ],
+        }
+        valid_results = {"success", "failure", "cancelled", "skipped", "neutral"}
         for job_name, job_info in sorted(needs.items()):
-            result = (
-                job_info.get("result", "") if isinstance(job_info, dict) else ""
-            )
+            if job_name not in known_jobs:
+                checks.append(
+                    make_check(
+                        "gate:needs-json-unknown",
+                        "CC4",
+                        "POLICY_REFUSAL",
+                        0,
+                        "aggregate",
+                        f"--needs-json contains unknown upstream job '{job_name}'",
+                        "Only the PR Gate workflow jobs may appear in needs",
+                    )
+                )
+                continue
+            if not isinstance(job_info, dict):
+                checks.append(
+                    make_check(
+                        f"gate:needs-json-result-{job_name}",
+                        "CC4",
+                        "CI_OUTAGE",
+                        0,
+                        "aggregate",
+                        f"--needs-json entry for '{job_name}' must be an object",
+                    )
+                )
+                continue
+            result = job_info.get("result")
+            if not isinstance(result, str) or result not in valid_results:
+                checks.append(
+                    make_check(
+                        f"gate:needs-json-result-{job_name}",
+                        "CC4",
+                        "CI_OUTAGE",
+                        0,
+                        "aggregate",
+                        f"--needs-json entry for '{job_name}' has invalid result {result!r}",
+                    )
+                )
+                continue
             if result == "success":
                 continue
-            if result == "skipped" and job_name not in mandatory_jobs:
-                continue
 
-            # Determine corresponding required lanes for deduplication
-            if job_name == "plan":
-                corr = ["plan-policy"]
-            elif job_name in ("contracts-linux", "contracts-macos"):
-                corr = [job_name]
-            elif job_name == "changed-linux":
-                corr = [l for l in required_lanes if l.startswith("changed-linux-")]
-            elif job_name == "changed-macos":
-                corr = [l for l in required_lanes if l.startswith("changed-macos-")]
-            else:
-                corr = []
+            corr = known_jobs[job_name]
+            if result == "skipped":
+                if job_name in mandatory_jobs or corr:
+                    detail = (
+                        "mandatory job"
+                        if job_name in mandatory_jobs
+                        else f"planned lane(s) {', '.join(corr)}"
+                    )
+                    checks.append(
+                        make_check(
+                            f"gate:job-{job_name}",
+                            "CC4",
+                            "CI_OUTAGE",
+                            0,
+                            "aggregate",
+                            f"upstream job '{job_name}' was skipped despite {detail}",
+                        )
+                    )
+                # Unplanned changed-* lanes may skip only when the validated plan
+                # proves no work was selected; corr is empty in that case.
+                continue
 
             all_uploaded = bool(corr) and all(l in observed_by_lane for l in corr)
             any_non_pass = any(lane_explicit_non_pass.get(l, False) for l in corr)
-            if result != "skipped" and all_uploaded and any_non_pass:
+            if all_uploaded and any_non_pass:
                 continue
 
             checks.append(
@@ -2494,6 +2816,9 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
                 )
             )
 
+    event_metadata, event_checks = resolve_event_metadata(args, git_id)
+    checks.extend(event_checks)
+
     dur = int((time.monotonic() - t0) * 1000)
     top_class = worst_class([c["class"] for c in checks]) if checks else "PASS"
     verdict = build_verdict(
@@ -2505,6 +2830,7 @@ def cmd_aggregate(args: argparse.Namespace) -> int:
         extra={
             "required_lanes": required_lanes,
             "observed_lanes": sorted(observed_by_lane.keys()),
+            **event_metadata,
         },
     )
 
@@ -3159,6 +3485,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_agg.add_argument("--expected-head", default=None)
     p_agg.add_argument("--expected-tree", default=None)
     p_agg.add_argument("--expected-base", default=None)
+    p_agg.add_argument("--expected-head-commit", default=None)
+    p_agg.add_argument("--event-name", default=None)
+    p_agg.add_argument("--pr-number", default=None)
+    p_agg.add_argument("--repository-id", default=None)
+    p_agg.add_argument("--base-ref", default=None)
+    p_agg.add_argument("--run-id", default=None)
+    p_agg.add_argument("--run-attempt", default=None)
     p_agg.add_argument("--needs-json", default=None)
     p_agg.add_argument("--producer-manifest", default=None)
     p_agg.add_argument("--expected-producer-json", default=None)

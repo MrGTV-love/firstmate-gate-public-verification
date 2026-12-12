@@ -200,6 +200,94 @@ run_gate() {
   "${args[@]}" "${extra[@]}"
 }
 
+PWD_HOME_SHIM="$TMP_ROOT/pwd-home-shim.py"
+cat > "$PWD_HOME_SHIM" <<'PY'
+import os, pwd, runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+
+home = Path(os.environ["FM_TEST_FAKE_PWD_HOME"])
+pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir=str(home))
+# Model a private filesystem rooted at the fixture. Its host temp directory
+# can be world-writable. Keep real ownership/mode checks from the fixture down.
+outside = set(Path(__file__).resolve().parent.parents)
+lstat = os.lstat
+def fixture_lstat(path, **kwargs):
+    if isinstance(path, str) and Path(path) in outside:
+        return lstat("/")
+    return lstat(path, **kwargs)
+os.lstat = fixture_lstat
+gate = sys.argv[1]
+sys.argv = [gate] + sys.argv[2:]
+runpy.run_path(gate, run_name="__main__")
+PY
+
+# Test-side substitution of the OS account home: the product reads pwd, never
+# FM_TEST_FAKE_PWD_HOME or $HOME, for its design-closure receipt path.
+run_gate_home() {
+  local home=$1; shift
+  local args=(check --json --record-dir "$REC" --repo-dir "$REPO" --base "$BASE" --head "$HEAD" --config-file "$CFG")
+  if [ -n "${SCOPE_ARG:-}" ]; then
+    args+=(--scope "$SCOPE_ARG")
+  fi
+  FM_TEST_FAKE_PWD_HOME="$home" python3 "$PWD_HOME_SHIM" "$GATE" "${args[@]}" "$@"
+}
+
+make_closure_fixture() {
+  local name=$1 design_sha
+  # The repo, record and plan are constant; isolate only the operator homes.
+  FAKE_HOME="$CASE_DIR/$name"
+  mkdir -p "$FAKE_HOME"
+  chmod 700 "$FAKE_HOME"
+  design_sha=$(sha256_of "$REC/design.md")
+  cat > "$REC/pre-code-check.md" <<MD
+Round: 1/2
+Model: openai-codex/gpt-6.1-terra
+Verdict: FAIL
+Plan-SHA256: $PLAN_SHA
+
+First design review failed: unresolved enforcement boundary.
+
+Round: 2/2
+Model: openai-codex/gpt-6.1-terra
+Verdict: FAIL
+Plan-SHA256: $PLAN_SHA
+
+Second design review failed: same unresolved boundary.
+
+Round: 3/3
+Model: openai-codex/gpt-6.1-terra
+Verdict: PASS
+Plan-SHA256: $PLAN_SHA
+Design-SHA256: $design_sha
+
+Owner-authorized targeted closure review passed.
+MD
+  set_mtime "$REC/pre-code-check.md" 1700000600
+}
+
+write_closure_receipt() {
+  local home=$1 approval=${2-operator-approved-2026-12-12} dir review_sha rec_real plan_sha design_sha
+  review_sha=$(sha256_of "$REC/pre-code-check.md")
+  rec_real=$(cd -P "$REC" && pwd -P)
+  plan_sha=$(awk '{print $1}' "$REC/case-plan.sha256")
+  design_sha=$(sha256_of "$REC/design.md")
+  dir="$home/.config/firstmate/design-closures"
+  mkdir -p "$dir"
+  chmod 700 "$home/.config" "$home/.config/firstmate" "$dir"
+  # shellcheck disable=SC2016 # jq variables, not shell expansions.
+  "$JQ_BIN" -n --arg sx fm-design-closure.v1 --arg rec "$rec_real" --arg rev "$review_sha" \
+    --arg plan "$plan_sha" --arg design "$design_sha" --arg appr "$approval" \
+    '{schema:$sx,record_dir:$rec,review_sha256:$rev,plan_sha256:$plan,design_sha256:$design,approval_reference:$appr}' \
+    > "$dir/$review_sha.json"
+  printf '%s\n' "$dir/$review_sha.json"
+}
+
+alter_receipt() {
+  local path=$1 filter=$2
+  "$JQ_BIN" "$filter" "$path" > "$path.tmp" && mv "$path.tmp" "$path"
+}
+
 test_valid_strict_fixture_passes_and_emits_inputs_sha() {
   local out rc
   make_ready_fixture valid-strict
@@ -983,6 +1071,164 @@ PY
   pass "R13 sensitivity controls prove scope, hash, family, and omitted-branch protections actively enforce"
 }
 
+test_design_closure_round3_authorization() {
+  local out rc receipt field filter
+  # Ordinary single-round PASS is untouched and consults no receipt.
+  make_ready_fixture closure-single
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 0 "$rc" "ordinary 1/2 PASS unchanged: $out"
+  expect_ok "$out" true "closure single round"
+
+  # Ordinary append-only 2/2 PASS is untouched and consults no receipt.
+  make_ready_fixture closure-two-round
+  cat > "$REC/pre-code-check.md" <<MD
+Round: 1/2
+Model: openai-codex/gpt-6.1-terra
+Verdict: FAIL
+Plan-SHA256: $PLAN_SHA
+
+First review failed.
+
+Round: 2/2
+Model: openai-codex/gpt-6.1-terra
+Verdict: PASS
+Plan-SHA256: $PLAN_SHA
+Design-SHA256: $(sha256_of "$REC/design.md")
+
+Second review passed.
+MD
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 0 "$rc" "ordinary 1/2 FAIL -> 2/2 PASS unchanged without receipt: $out"
+  expect_ok "$out" true "closure ordinary two round"
+
+  # Default denial: exact FAIL,FAIL,PASS with no detached authorization refuses.
+  make_closure_fixture closure-denied
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "3/3 without operator receipt must refuse"
+  expect_refused "$out" "design closure receipt" "closure denied"
+
+  # A receipt installed under another account home must not be consulted.
+  make_closure_fixture closure-wrong-home
+  mkdir -p "$CASE_DIR/other-home"
+  write_closure_receipt "$CASE_DIR/other-home" >/dev/null
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "receipt outside the OS account home must not authorize"
+  expect_refused "$out" "design closure receipt" "closure wrong home"
+
+  # Green: the exact receipt under the pwd home authorizes the closure.
+  make_closure_fixture closure-green
+  receipt=$(write_closure_receipt "$FAKE_HOME")
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 0 "$rc" "authorized exact 3/3 closure must pass: $out"
+  expect_ok "$out" true "closure green"
+  "$JQ_BIN" -e '.input_digests.closure_receipt | length > 0' <<<"$out" >/dev/null \
+    || fail "closure green result must bind the detached receipt in inputs: $out"
+
+  chmod 777 "$FAKE_HOME/.config/firstmate"
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "writable operator ancestry must refuse"
+  expect_refused "$out" "ownership/ancestry" "closure writable parent"
+  chmod 700 "$FAKE_HOME/.config/firstmate"
+
+  # Every binding field must match the evidence, including the canonical record directory.
+  for field in plan_sha256 design_sha256 review_sha256 record_dir schema; do
+    case $field in
+      plan_sha256) filter='.plan_sha256 = ("0" * 64)' ;;
+      design_sha256) filter='.design_sha256 = ("1" * 64)' ;;
+      review_sha256) filter='.review_sha256 = ("2" * 64)' ;;
+      record_dir) filter='.record_dir = "/tmp/not-the-record"' ;;
+      schema) filter='.schema = "fm-design-closure.v2"' ;;
+    esac
+    make_closure_fixture "closure-altered-$field"
+    receipt=$(write_closure_receipt "$FAKE_HOME")
+    alter_receipt "$receipt" "$filter"
+    rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+    expect_code 1 "$rc" "altered $field receipt must refuse"
+    expect_refused "$out" "design closure receipt" "closure altered $field"
+  done
+
+  # Blank approval, extra field, and missing field refuse.
+  make_closure_fixture closure-blank-approval
+  receipt=$(write_closure_receipt "$FAKE_HOME" '   ')
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "blank approval reference must refuse"
+  expect_refused "$out" "approval_reference" "closure blank approval"
+
+  make_closure_fixture closure-extra-field
+  receipt=$(write_closure_receipt "$FAKE_HOME")
+  alter_receipt "$receipt" '. + {extra: true}'
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "extra receipt field must refuse"
+  expect_refused "$out" "must carry exactly" "closure extra field"
+
+  make_closure_fixture closure-missing-key
+  receipt=$(write_closure_receipt "$FAKE_HOME")
+  alter_receipt "$receipt" 'del(.approval_reference)'
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "missing receipt field must refuse"
+  expect_refused "$out" "must carry exactly" "closure missing key"
+
+  # Unreadable and symlinked receipts refuse fail-closed.
+  make_closure_fixture closure-unreadable
+  receipt=$(write_closure_receipt "$FAKE_HOME")
+  if [ "$(id -u)" != 0 ]; then
+    chmod 000 "$receipt"
+    rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+    expect_code 1 "$rc" "unreadable receipt must refuse"
+    expect_refused "$out" "design closure receipt" "closure unreadable"
+    chmod 600 "$receipt"
+  fi
+
+  make_closure_fixture closure-symlink
+  receipt=$(write_closure_receipt "$FAKE_HOME")
+  mv "$receipt" "$receipt.real"
+  ln -s "$receipt.real" "$receipt"
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "symlinked receipt must refuse"
+  expect_refused "$out" "design closure receipt" "closure symlink"
+
+  # Removal after a green run invalidates the repeated readiness check.
+  make_closure_fixture closure-removed
+  receipt=$(write_closure_receipt "$FAKE_HOME")
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 0 "$rc" "baseline receipt must pass before removal: $out"
+  rm -f "$receipt"
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "removed receipt must invalidate recheck"
+  expect_refused "$out" "design closure receipt" "closure removed"
+
+  # History that is not exactly FAIL,FAIL,PASS refuses even with a matching receipt.
+  make_closure_fixture closure-bad-history
+  python3 - "$REC/pre-code-check.md" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read()
+open(p, "w").write(t.replace("Verdict: FAIL", "Verdict: PASS", 1))
+PY
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  receipt=$(write_closure_receipt "$FAKE_HOME")
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "PASS,FAIL,PASS history must refuse"
+  expect_refused "$out" "requires Round 1 verdict exactly FAIL" "closure bad history"
+
+  # A fourth round refuses as an unauthorized extra block.
+  make_closure_fixture closure-fourth
+  cat >> "$REC/pre-code-check.md" <<MD
+
+Round: 4/4
+Model: openai-codex/gpt-6.1-terra
+Verdict: PASS
+Plan-SHA256: $PLAN_SHA
+MD
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate_home "$FAKE_HOME" --auto) || rc=$?
+  expect_code 1 "$rc" "fourth round must refuse"
+  expect_refused "$out" "append-only Round 1/2 followed by Round 2/2" "closure fourth round"
+
+  pass "R14 authorized design closure requires exact FAIL,FAIL,PASS history plus a detached pwd-home operator receipt binding record, review, plan, design, schema, and approval"
+}
+
 fm_test_run_cases \
   test_valid_strict_fixture_passes_and_emits_inputs_sha \
   test_scope_conflicts_and_invalid_tokens_refuse \
@@ -996,4 +1242,5 @@ fm_test_run_cases \
   test_registry_strict_diff_triggers_automatically \
   test_freshness_and_inputs_sha256_covers_all_inputs \
   test_sensitivity_controls_prove_enforcement \
+  test_design_closure_round3_authorization \
   -- "$@"

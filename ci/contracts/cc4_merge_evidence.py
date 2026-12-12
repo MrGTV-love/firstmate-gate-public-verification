@@ -59,13 +59,14 @@ def _write_executable(path: Path, content: str) -> None:
 
 
 def _make_mock_gh(fakebin: Path, log_path: Path, mode: str, head_sha: str, base_sha: str) -> None:
-    """Create a mock `gh` CLI serving PR Gate required check scenarios (`red` or `missing`)."""
+    """Serve protected-main and unprotected stacked-branch scenarios."""
     script = f"""#!/usr/bin/env python3
 import json
 import sys
 
 log_path = {str(log_path)!r}
 mode = {mode!r}
+working = mode not in ("red", "missing")
 head_sha = {head_sha!r}
 base_sha = {base_sha!r}
 
@@ -83,9 +84,9 @@ if args[:2] == ["pr", "view"]:
         "isDraft": False,
         "reviewDecision": "APPROVED",
         "mergeable": "MERGEABLE",
-        "mergeStateStatus": "BLOCKED",
+        "mergeStateStatus": "CLEAN" if working else "BLOCKED",
         "headRefOid": head_sha,
-        "baseRefName": "main",
+        "baseRefName": mode if working else "main",
         "baseRefOid": base_sha,
     }}
     print(json.dumps(payload))
@@ -101,6 +102,11 @@ if args[:2] == ["api", "graphql"]:
             "conclusion": "FAILURE",
             "startedAt": "2026-12-08T00:00:00Z",
         }}]
+    elif working:
+        nodes = [{{"__typename": "CheckRun", "id": "CR_1",
+                  "name": "Socket" if mode == "repair/parent" else "PR Gate",
+                  "status": "COMPLETED", "conclusion": "SUCCESS",
+                  "startedAt": "2026-12-08T00:00:00Z"}}]
     else:
         nodes = []
     resp = {{
@@ -123,6 +129,12 @@ if args[:2] == ["api", "graphql"]:
     sys.exit(0)
 
 joined = " ".join(args)
+if working and "/rules/branches/" in joined:
+    print("[]")
+    sys.exit(0)
+if working and "/branches/" in joined:
+    print(json.dumps({{"protected": False}}))
+    sys.exit(0)
 if "/rules/branches/main" in joined:
     print(json.dumps([{{
         "type": "required_status_checks",
@@ -182,7 +194,10 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
     subprocess.run(["git", "-C", str(code_root), "add", "README.md"], check=True)
     subprocess.run(["git", "-C", str(code_root), "commit", "-q", "-m", "root"], check=True)
 
-    for scenario in ("red", "missing"):
+    for scenario in ("red", "missing", "repair/parent", "fm/parent", "feature"):
+        working = scenario not in ("red", "missing")
+        project = "MrGTV-love/firstmate" if working else "example/other-repo"
+        url = f"https://github.com/{project}/pull/42"
         sdir = work_dir / f"merge-{scenario}"
         home = sdir / "home"
         origin = sdir / "origin.git"
@@ -218,7 +233,7 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
                 f"project={wt}",
                 f"worktree={wt}",
                 "branch=fm/task-cc4",
-                "pr=https://github.com/example/other-repo/pull/42",
+                f"pr={url}",
                 f"pr_head={head_sha}",
             ]
         ) + "\n"
@@ -230,6 +245,8 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
         env["PATH"] = f"{fakebin}:{env.get('PATH', '')}"
         env["FM_ROOT_OVERRIDE"] = str(code_root)
         env["FM_HOME"] = str(home)
+        env["FM_STATE_OVERRIDE"] = str(home / "state")
+        env["FM_CONFIG_OVERRIDE"] = str(home / "config")
         env["FM_GATE_REFUSE_BYPASS"] = "1"
         env["FM_MERGE_PRUNE"] = "0"
         env["FM_DURATION_FILE"] = "off"
@@ -237,7 +254,7 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
 
         bash_bin = "/bin/bash" if os.path.isfile("/bin/bash") else (shutil.which("bash") or "bash")
         proc = subprocess.run(
-            [bash_bin, str(merge_script), "task-cc4", "https://github.com/example/other-repo/pull/42"],
+            [bash_bin, str(merge_script), "task-cc4", url],
             cwd=str(repo),
             env=env,
             stdout=subprocess.PIPE,
@@ -254,8 +271,9 @@ def check_live_pr_merge(repo: Path, work_dir: Path) -> None:
             if line.startswith("pr merge"):
                 fail(f"bin/fm-pr-merge.sh invoked `gh pr merge` when PR Gate was {scenario}")
 
-        if "PR Gate" not in out:
-            fail(f"bin/fm-pr-merge.sh refusal for {scenario} did not name 'PR Gate':\n{out}")
+        expected = "WORKING_DESTINATION" if working else "PR Gate"
+        if expected not in out:
+            fail(f"bin/fm-pr-merge.sh refusal for {scenario} did not name {expected}:\n{out}")
 
 
 def _eval_gh_exprs(wf: Path, checks: List[Dict[str, Any]]) -> List[str]:
@@ -330,6 +348,16 @@ def _check_job_merge_group_guards(wf: Path, jobs: Dict[str, Any]) -> None:
             )
             if not head_expr:
                 fail(f"pr-gate.yml job {jid} missing FM_CI_EXPECTED_HEAD binding")
+            pr_base_expr = (job.get("env") or {}).get("PR_BASE_SHA")
+            if not pr_base_expr:
+                fail(f"pr-gate.yml job {jid} missing PR_BASE_SHA binding")
+            got_pr_bases = _eval_gh_exprs(wf, [
+                {"expr": pr_base_expr, "ctx": {"github.event_name": "pull_request", "github.event.pull_request.base.sha": "prb"}},
+                {"expr": pr_base_expr, "ctx": {"github.event_name": "merge_group", "github.event.pull_request.base.sha": ""}},
+                {"expr": pr_base_expr, "ctx": {"github.event_name": "workflow_dispatch", "github.event.pull_request.base.sha": ""}},
+            ])
+            if got_pr_bases != ["prb", "", ""]:
+                fail(f"pr-gate.yml job {jid} PR_BASE_SHA evaluated {got_pr_bases!r}")
             got_heads = _eval_gh_exprs(wf, [
                 {"expr": head_expr, "ctx": {"github.event_name": "merge_group", "github.event.merge_group.head_sha": "mg1", "github.sha": "g1"}},
                 {"expr": head_expr, "ctx": {"github.event_name": "merge_group", "github.event.merge_group.head_sha": "", "github.sha": "g1"}},
@@ -360,9 +388,19 @@ def _check_job_merge_group_guards(wf: Path, jobs: Dict[str, Any]) -> None:
                 if rc_b == 0 or "base_sha=" in out_b:
                     fail(f"pr-gate.yml {sid_b} failed empty base_sha guard before fallback")
             rc_okb, out_okb = _run_step(sb, {"GITHUB_EVENT_NAME": "merge_group", "MERGE_GROUP_BASE_SHA": base_sha, "EXPECTED_BASE": base_sha})
-            rc_prb, _ = _run_step(sb, {"GITHUB_EVENT_NAME": "pull_request", "MERGE_GROUP_BASE_SHA": "", "EXPECTED_BASE": base_sha})
-            if rc_okb != 0 or f"base_sha={base_sha}" not in out_okb or rc_prb != 0:
-                fail(f"pr-gate.yml {sid_b} failed valid run: ok={rc_okb} pr={rc_prb}")
+            rc_prb, out_prb = _run_step(sb, {"GITHUB_EVENT_NAME": "pull_request", "MERGE_GROUP_BASE_SHA": "", "PR_BASE_SHA": base_sha, "EXPECTED_BASE": base_sha})
+            rc_pr_missing, _ = _run_step(sb, {"GITHUB_EVENT_NAME": "pull_request", "MERGE_GROUP_BASE_SHA": "", "PR_BASE_SHA": "", "EXPECTED_BASE": base_sha})
+            if (
+                rc_okb != 0
+                or f"base_sha={base_sha}" not in out_okb
+                or rc_prb != 0
+                or f"base_sha={base_sha}" not in out_prb
+                or rc_pr_missing == 0
+            ):
+                fail(
+                    f"pr-gate.yml {sid_b} failed PR/merge_group base run: "
+                    f"ok={rc_okb} pr={rc_prb} pr_missing={rc_pr_missing}"
+                )
             if jid != "pr-gate" and f"steps.{sid_b}.outputs.base_sha" not in "\n".join(str(s.get("run", "")) for s in steps if isinstance(s, dict)):
                 fail(f"pr-gate.yml job {jid} must pass --base from steps.{sid_b}.outputs.base_sha")
 
@@ -396,23 +434,46 @@ def check_workflow_yaml_if_present(repo: Path) -> None:
     if not isinstance(on_block, dict) or "pull_request" not in on_block or "workflow_dispatch" not in on_block:
         fail("pr-gate.yml must trigger on pull_request and workflow_dispatch")
     pr_trig = on_block.get("pull_request")
-    if not isinstance(pr_trig, dict) or "main" not in (pr_trig.get("branches") or []):
-        fail("pr-gate.yml pull_request trigger must retain branches: [main]")
-    if "labeled" in (pr_trig.get("types") or []):
+    if not isinstance(pr_trig, dict):
+        fail("pr-gate.yml pull_request trigger must be a mapping")
+    if set(pr_trig).intersection(("branches", "branches-ignore", "paths", "paths-ignore")):
+        fail("pr-gate.yml pull_request trigger must run for PRs to all bases and paths")
+    required_pr_types = {"opened", "reopened", "synchronize", "ready_for_review", "edited"}
+    pr_types = set(pr_trig.get("types") or [])
+    missing_types = sorted(required_pr_types - pr_types)
+    if missing_types:
+        fail(f"pr-gate.yml pull_request trigger omits required event types: {missing_types}")
+    if "labeled" in pr_types:
         fail("pr-gate.yml pull_request trigger must not include 'labeled'")
     mg_trig = on_block.get("merge_group")
     if not isinstance(mg_trig, dict) or "checks_requested" not in (mg_trig.get("types") or []):
         fail("pr-gate.yml must subscribe to merge_group: types: [checks_requested]")
 
     conc = data.get("concurrency") or {}
-    if conc.get("cancel-in-progress") is not True:
-        fail("pr-gate.yml must set concurrency.cancel-in-progress: true")
+    cancel_expr = conc.get("cancel-in-progress")
+    if not isinstance(cancel_expr, str) or "github.event.action" not in cancel_expr:
+        fail("pr-gate.yml must gate cancel-in-progress so a cosmetic edit cannot cancel a substantive run")
+    cosmetic = {"github.event_name": "pull_request", "github.event.action": "edited",
+                "github.event.pull_request.number": "17"}
+    retarget = {**cosmetic, "github.event.changes.base.ref.from": "repair/parent"}
+    cancel_vals = _eval_gh_exprs(wf, [
+        {"expr": cancel_expr, "ctx": cosmetic},
+        {"expr": cancel_expr, "ctx": retarget},
+        {"expr": cancel_expr, "ctx": {"github.event_name": "pull_request", "github.event.action": "synchronize"}},
+        {"expr": cancel_expr, "ctx": {"github.event_name": "merge_group", "github.event.action": "checks_requested"}},
+        {"expr": cancel_expr, "ctx": {"github.event_name": "workflow_dispatch", "github.event.action": ""}},
+    ])
+    if cancel_vals != ["", "true", "true", "true", "true"]:
+        fail(f"only cosmetic edits should leave runs intact, got {cancel_vals!r}")
     concur_vals = _eval_gh_exprs(wf, [
+        {"expr": conc.get("group", ""), "ctx": cosmetic},
+        {"expr": conc.get("group", ""), "ctx": retarget},
         {"expr": conc.get("group", ""), "ctx": {"github.event_name": "merge_group", "github.event.merge_group.head_sha": "h1", "github.run_id": "901", "github.ref": "refs/heads/main"}},
         {"expr": conc.get("group", ""), "ctx": {"github.event_name": "merge_group", "github.event.merge_group.head_sha": "", "github.run_id": "901", "github.ref": "refs/heads/main"}},
         {"expr": conc.get("group", ""), "ctx": {"github.event_name": "pull_request", "github.event.pull_request.number": "17", "github.ref": "refs/pull/17/merge"}},
     ])
-    if concur_vals != ["pr-gate-merge_group-h1", "pr-gate-merge_group-901", "pr-gate-pull_request-17"]:
+    if concur_vals != ["pr-gate-pull_request-17-metadata", "pr-gate-pull_request-17",
+                       "pr-gate-merge_group-h1", "pr-gate-merge_group-901", "pr-gate-pull_request-17"]:
         fail(f"pr-gate.yml concurrency.group evaluated {concur_vals!r}")
 
     jobs = data.get("jobs") or {}
@@ -428,21 +489,42 @@ def check_workflow_yaml_if_present(repo: Path) -> None:
         fail("pr-gate.yml missing final pr-gate job")
     if gate_job.get("name") != "PR Gate":
         fail(f"pr-gate job name must be 'PR Gate', got {gate_job.get('name')!r}")
-    if "always()" not in str(gate_job.get("if", "")):
-        fail("pr-gate job must have if: always()")
-    if gate_job.get("continue-on-error") is True:
+    if str(gate_job.get("if", "")).strip() not in ("always()", "${{ always() }}"):
+        fail("pr-gate job must have unconditional if: always()")
+    if any(job.get("name", name) == "PR Gate" for name, job in jobs.items() if name != "pr-gate"):
+        fail("PR Gate must identify exactly one terminal job")
+    if gate_job.get("continue-on-error", False) is not False:
         fail("pr-gate job must not set continue-on-error: true")
     exp_base_expr = (gate_job.get("env") or {}).get("EXPECTED_BASE", "")
     base_vals = _eval_gh_exprs(wf, [
         {"expr": exp_base_expr, "ctx": {"github.event_name": "merge_group", "github.event.merge_group.base_sha": "mgb", "needs.plan.outputs.base_sha": "planb"}},
         {"expr": exp_base_expr, "ctx": {"github.event_name": "merge_group", "github.event.merge_group.base_sha": "", "needs.plan.outputs.base_sha": "planb"}},
-        {"expr": exp_base_expr, "ctx": {"github.event_name": "pull_request", "github.event.merge_group.base_sha": "", "needs.plan.outputs.base_sha": "planb"}},
+        {"expr": exp_base_expr, "ctx": {"github.event_name": "pull_request", "github.event.pull_request.base.sha": "prb", "github.event.merge_group.base_sha": "", "needs.plan.outputs.base_sha": "planb"}},
+        {"expr": exp_base_expr, "ctx": {"github.event_name": "workflow_dispatch", "github.event.pull_request.base.sha": "", "github.event.merge_group.base_sha": "", "needs.plan.outputs.base_sha": "planb"}},
     ])
-    if base_vals != ["mgb", "", "planb"]:
-        fail(f"pr-gate.yml pr-gate EXPECTED_BASE evaluated {base_vals!r}, expected ['mgb', '', 'planb']")
+    if base_vals != ["mgb", "", "prb", "planb"]:
+        fail(f"pr-gate.yml pr-gate EXPECTED_BASE evaluated {base_vals!r}, expected ['mgb', '', 'prb', 'planb']")
     agg_step = next((s for s in gate_job.get("steps", []) if isinstance(s, dict) and "aggregate" in str(s.get("run", ""))), None)
     if not agg_step or 'GITHUB_EVENT_NAME' not in str(agg_step.get("run", "")):
         fail("pr-gate.yml pr-gate aggregate step must guard empty EXPECTED_BASE on merge_group before HEAD^1")
+    if not isinstance(gate_job.get("needs"), list) or set(gate_job["needs"]) != set(jobs) - {"pr-gate"}:
+        fail("pr-gate.yml terminal job must declare needs on every contributing job")
+    metadata_env = {**(gate_job.get("env") or {}), **(agg_step.get("env") or {})}
+    for field, token in (
+        ("FM_EVENT_NAME", "github.event_name"),
+        ("FM_PR_NUMBER", "github.event.pull_request.number"),
+        ("FM_REPOSITORY_ID", "github.event.repository.id"),
+        ("FM_BASE_REF", "github.event.pull_request.base.ref"),
+        ("FM_RUN_ID", "github.run_id"),
+        ("FM_RUN_ATTEMPT", "github.run_attempt"),
+        ("FM_EXPECTED_HEAD_COMMIT", "github.sha"),
+    ):
+        if token not in str(metadata_env.get(field, "")):
+            fail(f"pr-gate.yml terminal aggregate must bind {field} from {token}")
+    agg_run = str(agg_step.get("run", ""))
+    for flag in ("--event-name", "--pr-number", "--repository-id", "--base-ref", "--run-id", "--run-attempt", "--expected-head-commit"):
+        if flag not in agg_run:
+            fail(f"pr-gate.yml terminal aggregate must pass {flag}")
     with tempfile.TemporaryDirectory(prefix="fm-cc4-agg-") as agg_td:
         agg_root = Path(agg_td)
         (agg_root / "ci").mkdir()
@@ -479,6 +561,7 @@ def _make_verdict(
     tree_sha: str = TREE_SHA,
     merge_eligible: bool = True,
     checks: List[Dict[str, Any]] | None = None,
+    pr_head_sha: str | None = None,
 ) -> Dict[str, Any]:
     if checks is None:
         checks = [
@@ -498,7 +581,7 @@ def _make_verdict(
         "schema": "fm-ci-verdict.v1", "generated_at": "2026-12-08T00:00:00Z",
         "os": "Linux", "lane": lane, "merge_eligible": merge_eligible,
         "class": verdict_class, "exit_code": 0 if verdict_class == "PASS" else 10, "duration_ms": 15,
-        "git": {"head_commit": head_sha, "pr_head_sha": head_sha, "tested_tree": tree_sha, "base_sha": BASE_SHA, "merge_base": BASE_SHA, "is_merge_commit": "true"},
+        "git": {"head_commit": head_sha, "pr_head_sha": pr_head_sha or head_sha, "tested_tree": tree_sha, "base_sha": BASE_SHA, "merge_base": BASE_SHA, "is_merge_commit": "true"},
         "counts": {k: sum(1 for c in checks if c["class"] == k) for k in ("PASS", "PRODUCT_DEFECT", "POLICY_REFUSAL", "CI_OUTAGE")},
         "checks": checks,
     }
@@ -515,11 +598,33 @@ def _make_plan() -> Dict[str, Any]:
     }
 
 
-def _run_aggregate(pr_gate: Path, plan_path: Path, vdir: Path, out_path: Path, extra_args: List[str] | None = None) -> tuple[int, Dict[str, Any], str]:
-    cmd = [sys.executable, str(pr_gate), "aggregate", "--plan", str(plan_path), "--verdicts-dir", str(vdir), "--expected-head", HEAD_SHA, "--expected-tree", TREE_SHA, "--expected-base", BASE_SHA, "--out", str(out_path)]
+def _run_aggregate(
+    pr_gate: Path,
+    plan_path: Path,
+    vdir: Path,
+    out_path: Path,
+    extra_args: List[str] | None = None,
+    expected_head: str = HEAD_SHA,
+    expected_tree: str = TREE_SHA,
+    expected_base: str = BASE_SHA,
+) -> tuple[int, Dict[str, Any], str]:
+    cmd = [sys.executable, str(pr_gate), "aggregate", "--plan", str(plan_path), "--verdicts-dir", str(vdir), "--expected-head", expected_head, "--expected-tree", expected_tree, "--expected-base", expected_base, "--out", str(out_path)]
     if extra_args:
         cmd.extend(extra_args)
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+    env = dict(os.environ)
+    for key in (
+        "FM_EVENT_NAME",
+        "FM_PR_NUMBER",
+        "FM_REPOSITORY_ID",
+        "FM_BASE_REF",
+        "FM_RUN_ID",
+        "FM_RUN_ATTEMPT",
+        "FM_EXPECTED_HEAD_COMMIT",
+    ):
+        env.pop(key, None)
+    proc = subprocess.run(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, env=env
+    )
     return proc.returncode, json.loads(out_path.read_text(encoding="utf-8")), proc.stdout or ""
 
 
@@ -768,6 +873,203 @@ def check_aggregate_fault_matrix(repo: Path, work_dir: Path) -> None:
         )
         if rc != want_rc:
             fail(f"aggregate Case J ({tag} rerun) expected rc={want_rc}, got rc={rc} data={data}")
+
+    # Case K: pull_request terminal metadata binds to the actual event context.
+    pr_dir = work_dir / "agg-pr"
+    pr_head = "6" * 40
+    pr_plan = _make_plan()
+    pr_plan["git"]["pr_head_sha"] = pr_head
+    _write_json(pr_dir / "plan.json", pr_plan)
+    for lane in ("plan-policy", "contracts-linux", "contracts-macos"):
+        _write_json(
+            pr_dir / "verdicts" / f"verdict-{lane}.json",
+            _make_verdict(lane, pr_head_sha=pr_head),
+        )
+    m_pr = _write_manifest(pr_dir / "verdicts", pr_dir / "producer.json")
+
+    def _meta(**overrides: Any) -> List[str]:
+        values: Dict[str, Any] = {
+            "event-name": "pull_request",
+            "pr-number": "735",
+            "repository-id": "1380859068",
+            "base-ref": "integration/parent/child",
+            "run-id": "990011",
+            "run-attempt": "1",
+            "expected-head-commit": HEAD_SHA,
+        }
+        values.update(overrides)
+        args_out: List[str] = []
+        for key, value in values.items():
+            args_out.extend([f"--{key}", str(value)])
+        return args_out
+
+    rc, data, out = _run_aggregate(
+        pr_gate,
+        pr_dir / "plan.json",
+        pr_dir / "verdicts",
+        pr_dir / "out.json",
+        [*_prov_args(m_pr), *_meta()],
+        expected_head=pr_head,
+    )
+    expected_meta = {
+        "event_name": "pull_request",
+        "pr_number": 735,
+        "repository_id": 1380859068,
+        "base_ref": "integration/parent/child",
+        "run_id": 990011,
+        "run_attempt": 1,
+    }
+    if rc != 0 or data.get("class") != "PASS":
+        fail(f"aggregate Case K (pull_request metadata) failed: rc={rc} data={data}\n{out}")
+    for key, want in expected_meta.items():
+        if data.get(key) != want or type(data.get(key)) is not type(want):
+            fail(f"aggregate Case K top-level {key} = {data.get(key)!r}, expected {want!r}")
+    for key, want in (
+        ("head_commit", HEAD_SHA),
+        ("tested_tree", TREE_SHA),
+        ("base_sha", BASE_SHA),
+        ("pr_head_sha", pr_head),
+    ):
+        if data.get("git", {}).get(key) != want:
+            fail(f"aggregate Case K git.{key} = {data.get('git', {}).get(key)!r}, expected {want!r}")
+
+    pr_negative = (
+        ("missing pr_number", {"pr-number": ""}, "gate:event-pr_number"),
+        ("non-integer pr_number", {"pr-number": "abc"}, "gate:event-pr_number"),
+        ("zero repository_id", {"repository-id": "0"}, "gate:event-repository_id"),
+        ("refs base_ref", {"base-ref": "refs/heads/main"}, "gate:event-base-ref"),
+        ("missing run_id", {"run-id": ""}, "gate:event-run_id"),
+        ("zero run_attempt", {"run-attempt": "0"}, "gate:event-run_attempt"),
+        ("unknown event", {"event-name": "issues"}, "gate:event-name-invalid"),
+        ("malformed head commit", {"expected-head-commit": "not-a-sha"}, "gate:expected-head-commit-invalid"),
+        ("wrong head commit", {"expected-head-commit": STALE_SHA}, "gate:plan-head-commit-binding"),
+    )
+    for tag, overrides, want_check in pr_negative:
+        rc_n, data_n, out_n = _run_aggregate(
+            pr_gate,
+            pr_dir / "plan.json",
+            pr_dir / "verdicts",
+            pr_dir / f"out-pr-{tag.replace(' ', '-')}.json",
+            [*_prov_args(m_pr), *_meta(**overrides)],
+            expected_head=pr_head,
+        )
+        if rc_n == 0 or data_n.get("merge_eligible") is not False:
+            fail(f"aggregate Case K negative ({tag}) must refuse, got rc={rc_n} data={data_n}\n{out_n}")
+        if not any(c.get("id") == want_check for c in data_n.get("checks", [])):
+            fail(f"aggregate Case K negative ({tag}) missing {want_check}: {data_n.get('checks')}")
+
+    # Group and dispatch stay distinct; dispatch carries no PR identity.
+    rc_d, data_d, out_d = _run_aggregate(
+        pr_gate,
+        pr_dir / "plan.json",
+        pr_dir / "verdicts",
+        pr_dir / "out-dispatch.json",
+        [*_prov_args(m_pr), "--event-name", "workflow_dispatch", "--run-id", "990011", "--run-attempt", "1"],
+        expected_head=pr_head,
+    )
+    if rc_d != 0 or data_d.get("event_name") != "workflow_dispatch" or "pr_number" in data_d:
+        fail(f"aggregate dispatch event was not kept distinct: rc={rc_d} data={data_d}\n{out_d}")
+
+    # Case L: planned lanes, skipped/missing/invalid needs, and proven no-work.
+    planned_plan = _make_plan()
+    planned_plan["linux_shards"] = [
+        {"shard": 1, "total": 1, "lane_id": "1of1", "units": ["changed:tests/fm-dod-lib.test.sh"]}
+    ]
+    planned_plan["required_lanes"] = [
+        *planned_plan["required_lanes"],
+        "changed-linux-1of1",
+    ]
+
+    def _planned_case(name: str, plan_obj: Dict[str, Any], needs: Dict[str, Any] | None = None,
+                      omit_lane: str | None = None) -> tuple[int, Dict[str, Any]]:
+        pdir = work_dir / f"agg-planned-{name}"
+        _write_json(pdir / "plan.json", plan_obj)
+        lanes = ["plan-policy", "contracts-linux", "contracts-macos", "changed-linux-1of1"]
+        for lane in lanes:
+            if lane == omit_lane:
+                continue
+            _write_json(pdir / "verdicts" / f"verdict-{lane}.json", _make_verdict(lane))
+        manifest = _write_manifest(pdir / "verdicts", pdir / "producer.json")
+        extra = _prov_args(manifest)
+        if needs is not None:
+            extra = [*extra, "--needs-json", json.dumps(needs)]
+        rc_p, data_p, _ = _run_aggregate(
+            pr_gate, pdir / "plan.json", pdir / "verdicts", pdir / "out.json", extra
+        )
+        return rc_p, data_p
+
+    rc_skip, data_skip = _planned_case(
+        "skipped", planned_plan, {"changed-linux": {"result": "skipped"}}
+    )
+    if rc_skip != 30 or not any(
+        c.get("id") == "gate:job-changed-linux" for c in data_skip.get("checks", [])
+    ):
+        fail(f"planned-lane skip must fail closed: rc={rc_skip} data={data_skip}")
+
+    rc_cancel, data_cancel = _planned_case(
+        "cancelled", planned_plan, {"changed-linux": {"result": "cancelled"}}
+    )
+    if rc_cancel != 30 or not any(
+        c.get("id") == "gate:job-changed-linux" for c in data_cancel.get("checks", [])
+    ):
+        fail(f"planned-lane cancellation must fail closed: rc={rc_cancel} data={data_cancel}")
+
+    rc_missing, data_missing = _planned_case("missing", planned_plan, omit_lane="changed-linux-1of1")
+    if rc_missing != 30 or not any(
+        c.get("id") == "gate:missing-changed-linux-1of1" for c in data_missing.get("checks", [])
+    ):
+        fail(f"missing planned verdict must fail closed: rc={rc_missing} data={data_missing}")
+
+    rc_nowork, data_nowork = _planned_case(
+        "no-work", _make_plan(), {"changed-linux": {"result": "skipped"}}
+    )
+    if rc_nowork != 0 or data_nowork.get("class") != "PASS":
+        fail(f"valid no-work changed skip must pass: rc={rc_nowork} data={data_nowork}")
+
+    bad_shard_plan = _make_plan()
+    bad_shard_plan["linux_shards"] = [{"shard": 1, "total": 1, "lane_id": "", "units": []}]
+    rc_bad, data_bad = _planned_case("bad-shard", bad_shard_plan)
+    if rc_bad != 20 or not any(
+        c.get("id") == "gate:plan-shards-invalid" for c in data_bad.get("checks", [])
+    ):
+        fail(f"invalid plan shard matrix must refuse: rc={rc_bad} data={data_bad}")
+
+    unexpected_plan = _make_plan()
+    unexpected_plan["required_lanes"] = [
+        *unexpected_plan["required_lanes"],
+        "changed-linux-1of1",
+    ]
+    rc_unexpected, data_unexpected = _planned_case("unexpected", unexpected_plan)
+    if rc_unexpected != 20 or not any(
+        c.get("id") == "gate:plan-unexpected-changed-linux-1of1"
+        for c in data_unexpected.get("checks", [])
+    ):
+        fail(f"unexpected planned lane must refuse: rc={rc_unexpected} data={data_unexpected}")
+
+    rc_unknown, data_unknown = _planned_case(
+        "unknown-job", _make_plan(), {"mystery": {"result": "success"}}
+    )
+    if rc_unknown != 20 or not any(
+        c.get("id") == "gate:needs-json-unknown" for c in data_unknown.get("checks", [])
+    ):
+        fail(f"unknown needs job must refuse: rc={rc_unknown} data={data_unknown}")
+
+    rc_bad_result, data_bad_result = _planned_case(
+        "bad-result", _make_plan(), {"contracts-linux": {"result": 7}}
+    )
+    if rc_bad_result != 30 or not any(
+        c.get("id") == "gate:needs-json-result-contracts-linux"
+        for c in data_bad_result.get("checks", [])
+    ):
+        fail(f"invalid needs result must fail closed: rc={rc_bad_result} data={data_bad_result}")
+
+    rc_neutral, data_neutral = _planned_case(
+        "neutral", _make_plan(), {"contracts-linux": {"result": "neutral"}}
+    )
+    if rc_neutral != 30 or not any(
+        c.get("id") == "gate:job-contracts-linux" for c in data_neutral.get("checks", [])
+    ):
+        fail(f"neutral mandatory lane must fail closed: rc={rc_neutral} data={data_neutral}")
 
 
 def main() -> int:

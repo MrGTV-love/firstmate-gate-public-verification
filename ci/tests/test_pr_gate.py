@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import hashlib
 import importlib.util
 import json
@@ -337,6 +339,101 @@ class TestPrGateCore(unittest.TestCase):
             self.assertEqual(chk_linux["class"], "PASS")
 
 
+    def test_pull_request_requires_explicit_synthetic_merge_identity(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(root), *args], text=True
+                ).strip()
+
+            subprocess.run(["git", "-C", str(root), "init", "-q", "-b", "main"], check=True)
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.email", "t@example.invalid"],
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(root), "config", "user.name", "t"], check=True
+            )
+            (root / "base.txt").write_text("base\n", encoding="utf-8")
+            git("add", "base.txt")
+            git("commit", "-q", "-m", "base")
+            b0 = git("rev-parse", "HEAD")
+            (root / "child.txt").write_text("child\n", encoding="utf-8")
+            git("add", "child.txt")
+            git("commit", "-q", "-m", "child")
+            pr_head = git("rev-parse", "HEAD")
+            tree = git("rev-parse", f"{pr_head}^{{tree}}")
+            merge_sha = git(
+                "commit-tree", tree, "-p", b0, "-p", pr_head, "-m", "synthetic merge"
+            )
+            git("checkout", "-q", "--detach", merge_sha)
+            pr_env = {"GITHUB_EVENT_NAME": "pull_request", "FM_CI_EXPECTED_HEAD": pr_head}
+
+            with mock.patch.dict(os.environ, pr_env, clear=False):
+                plan = pr_gate.build_plan(root, b0, include_worktree=False)
+            self.assertEqual(plan["git"]["head_commit"], merge_sha)
+            self.assertEqual(plan["git"]["pr_head_sha"], pr_head)
+            self.assertEqual(plan["git"]["base_sha"], b0)
+            self.assertEqual(plan["git"]["merge_base"], b0)
+            self.assertEqual(plan["git"]["is_merge_commit"], "true")
+            self.assertEqual(plan["changed_files"], ["child.txt"])
+
+            # Advance the base with a base-only change; the synthetic merge must
+            # still diff from the supplied base and exclude base-only paths.
+            git("checkout", "-q", "--detach", b0)
+            (root / "parent-only.txt").write_text("parent\n", encoding="utf-8")
+            git("add", "parent-only.txt")
+            git("commit", "-q", "-m", "parent advance")
+            b1 = git("rev-parse", "HEAD")
+            git("checkout", "-q", "--detach", b1)
+            (root / "child.txt").write_text("child\n", encoding="utf-8")
+            git("add", "child.txt")
+            tree2 = git("write-tree")
+            merge2 = git("commit-tree", tree2, "-p", b1, "-p", pr_head, "-m", "retarget merge")
+            git("checkout", "-q", "--detach", merge2)
+
+            with mock.patch.dict(os.environ, pr_env, clear=False):
+                plan2 = pr_gate.build_plan(root, b1, include_worktree=False)
+            # Control: the stale pre-advance base still counts the base-only path,
+            # proving the explicit event base is what removes it.
+            with mock.patch.dict(
+                os.environ,
+                {"GITHUB_EVENT_NAME": "workflow_dispatch", "FM_CI_EXPECTED_HEAD": ""},
+                clear=False,
+            ):
+                stale = pr_gate.build_plan(root, b0, include_worktree=False)
+            self.assertEqual(plan2["changed_files"], ["child.txt"])
+            self.assertEqual(sorted(stale["changed_files"]), ["child.txt", "parent-only.txt"])
+
+            plan_out = root / "plan.json"
+
+            def plan_rc(base):
+                argv = ["plan", "--repo", str(root), "--out", str(plan_out)]
+                if base is not None:
+                    argv.extend(["--base", base])
+                return pr_gate.main(argv)
+
+            # Reversed parents, the raw PR head, a relative base, and a missing
+            # base all refuse instead of guessing a base.
+            reversed_sha = git(
+                "commit-tree", tree2, "-p", pr_head, "-p", b1, "-m", "reversed merge"
+            )
+            git("checkout", "-q", "--detach", reversed_sha)
+            with mock.patch.dict(os.environ, pr_env, clear=False):
+                self.assertEqual(plan_rc(b1), 20)
+            git("checkout", "-q", "--detach", pr_head)
+            with mock.patch.dict(os.environ, pr_env, clear=False):
+                self.assertEqual(plan_rc(b0), 20)
+            git("checkout", "-q", "--detach", merge2)
+            with mock.patch.dict(os.environ, pr_env, clear=False):
+                self.assertEqual(plan_rc("HEAD^1"), 20)
+                self.assertEqual(plan_rc(None), 2)
+
+
 class TestPrGateAggregate(unittest.TestCase):
     HEAD = "a" * 40
     STALE = "b" * 40
@@ -406,7 +503,7 @@ class TestPrGateAggregate(unittest.TestCase):
             json.dumps(self.EXPECTED_PRODUCER),
         ]
 
-    def _verdict(self, lane, cls="PASS", head=None, tree=None, merge_eligible=True):
+    def _verdict(self, lane, cls="PASS", head=None, tree=None, merge_eligible=True, pr_head=None):
         return {
             "schema": "fm-ci-verdict.v1",
             "generated_at": "2026-12-08T00:00:00Z",
@@ -418,7 +515,7 @@ class TestPrGateAggregate(unittest.TestCase):
             "duration_ms": 10,
             "git": {
                 "head_commit": head or self.HEAD,
-                "pr_head_sha": head or self.HEAD,
+                "pr_head_sha": pr_head or head or self.HEAD,
                 "tested_tree": tree or self.TREE,
                 "base_sha": self.BASE,
                 "merge_base": self.BASE,
@@ -440,7 +537,17 @@ class TestPrGateAggregate(unittest.TestCase):
             ],
         }
 
-    def _run_agg(self, tmp: Path, extra_args=None):
+    def _run_agg(self, tmp: Path, extra_args=None, expected_head=None):
+        for key in (
+            "FM_EVENT_NAME",
+            "FM_PR_NUMBER",
+            "FM_REPOSITORY_ID",
+            "FM_BASE_REF",
+            "FM_RUN_ID",
+            "FM_RUN_ATTEMPT",
+            "FM_EXPECTED_HEAD_COMMIT",
+        ):
+            os.environ.pop(key, None)
         out_path = tmp / "agg-out.json"
         argv = [
             "aggregate",
@@ -449,7 +556,7 @@ class TestPrGateAggregate(unittest.TestCase):
             "--verdicts-dir",
             str(tmp / "verdicts"),
             "--expected-head",
-            self.HEAD,
+            expected_head or self.HEAD,
             "--expected-tree",
             self.TREE,
             "--expected-base",
@@ -671,6 +778,205 @@ class TestPrGateAggregate(unittest.TestCase):
             rc2, v2 = self._run_agg(tmp, [*self._prov_args(m2), "--needs-json", needs_fail])
             self.assertEqual(rc2, 10)
             self.assertFalse(any(c["id"] == "gate:job-contracts-linux" for c in v2["checks"]))
+
+    def test_aggregate_pull_request_metadata_and_synthetic_head(self):
+        pr_head = "f" * 40
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            vdir = tmp / "verdicts"
+            vdir.mkdir()
+            plan = self._plan()
+            plan["git"]["pr_head_sha"] = pr_head
+            (tmp / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            for lane in ("plan-policy", "contracts-linux", "contracts-macos"):
+                (vdir / f"verdict-{lane}.json").write_text(
+                    json.dumps(self._verdict(lane, pr_head=pr_head)), encoding="utf-8"
+                )
+            manifest = self._write_manifest(tmp, "auth.json")
+
+            def meta(**overrides):
+                values = {
+                    "event-name": "pull_request",
+                    "pr-number": "735",
+                    "repository-id": "1380859068",
+                    "base-ref": "integration/parent/child",
+                    "run-id": "4242",
+                    "run-attempt": "3",
+                    "expected-head-commit": self.HEAD,
+                }
+                values.update(overrides)
+                args = []
+                for key, value in values.items():
+                    args.extend([f"--{key}", str(value)])
+                return args
+
+            from unittest import mock
+            with mock.patch.dict(os.environ, {"FM_PREVIOUS_BASE_REF": "repair/parent"}):
+                rc, verdict = self._run_agg(
+                    tmp, [*self._prov_args(manifest), *meta()], expected_head=pr_head
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(verdict["class"], "PASS")
+            self.assertEqual(verdict["event_name"], "pull_request")
+            self.assertEqual(verdict["previous_base_ref"], "repair/parent")
+            self.assertEqual(verdict["pr_number"], 735)
+            self.assertEqual(verdict["repository_id"], 1380859068)
+            self.assertEqual(verdict["base_ref"], "integration/parent/child")
+            self.assertEqual(verdict["run_id"], 4242)
+            self.assertEqual(verdict["run_attempt"], 3)
+            for key in ("pr_number", "repository_id", "run_id", "run_attempt"):
+                self.assertIsInstance(verdict[key], int)
+            self.assertNotIsInstance(verdict["pr_number"], bool)
+            self.assertEqual(verdict["git"]["head_commit"], self.HEAD)
+            self.assertEqual(verdict["git"]["pr_head_sha"], pr_head)
+            self.assertEqual(verdict["git"]["tested_tree"], self.TREE)
+            self.assertEqual(verdict["git"]["base_sha"], self.BASE)
+
+            negative = (
+                ("missing pr_number", {"pr-number": ""}, "gate:event-pr_number"),
+                ("non-integer pr_number", {"pr-number": "abc"}, "gate:event-pr_number"),
+                ("zero repository_id", {"repository-id": "0"}, "gate:event-repository_id"),
+                ("refs base_ref", {"base-ref": "refs/heads/main"}, "gate:event-base-ref"),
+                ("missing run_id", {"run-id": ""}, "gate:event-run_id"),
+                ("zero run_attempt", {"run-attempt": "0"}, "gate:event-run_attempt"),
+                ("unknown event", {"event-name": "issues"}, "gate:event-name-invalid"),
+                ("malformed head commit", {"expected-head-commit": "not-a-sha"}, "gate:expected-head-commit-invalid"),
+                ("wrong head commit", {"expected-head-commit": self.STALE}, "gate:plan-head-commit-binding"),
+            )
+            for tag, overrides, want_check in negative:
+                rc_n, verdict_n = self._run_agg(
+                    tmp, [*self._prov_args(manifest), *meta(**overrides)], expected_head=pr_head
+                )
+                self.assertEqual(rc_n, 20, tag)
+                self.assertFalse(verdict_n["merge_eligible"], tag)
+                self.assertIn(want_check, [c["id"] for c in verdict_n["checks"]], tag)
+
+            # Group and manual dispatch stay distinct and dispatch carries no PR identity.
+            rc_d, verdict_d = self._run_agg(
+                tmp,
+                [
+                    *self._prov_args(manifest),
+                    "--event-name",
+                    "workflow_dispatch",
+                    "--run-id",
+                    "4242",
+                    "--run-attempt",
+                    "1",
+                ],
+                expected_head=pr_head,
+            )
+            self.assertEqual(rc_d, 0)
+            self.assertEqual(verdict_d["event_name"], "workflow_dispatch")
+            self.assertNotIn("pr_number", verdict_d)
+
+    def test_aggregate_planned_lane_skip_missing_and_invalid(self):
+        mandatory = ["plan-policy", "contracts-linux", "contracts-macos"]
+        planned_lanes = [*mandatory, "changed-linux-1of1"]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+
+            def run_case(name, plan_obj, lanes, needs=None, omit=None):
+                case = root / name
+                (case / "verdicts").mkdir(parents=True)
+                (case / "plan.json").write_text(json.dumps(plan_obj), encoding="utf-8")
+                for lane in lanes:
+                    if lane == omit:
+                        continue
+                    (case / "verdicts" / f"verdict-{lane}.json").write_text(
+                        json.dumps(self._verdict(lane)), encoding="utf-8"
+                    )
+                manifest = self._write_manifest(case, "auth.json")
+                extra = [*self._prov_args(manifest)]
+                if needs is not None:
+                    extra.extend(["--needs-json", json.dumps(needs)])
+                return self._run_agg(case, extra)
+
+            planned_plan = self._plan(required_lanes=planned_lanes)
+            planned_plan["linux_shards"] = [
+                {
+                    "shard": 1,
+                    "total": 1,
+                    "lane_id": "1of1",
+                    "units": ["changed:tests/fm-dod-lib.test.sh"],
+                }
+            ]
+
+            rc, verdict = run_case(
+                "planned-skip",
+                planned_plan,
+                planned_lanes,
+                needs={"changed-linux": {"result": "skipped"}},
+            )
+            self.assertEqual(rc, 30)
+            self.assertIn("gate:job-changed-linux", [c["id"] for c in verdict["checks"]])
+
+            rc, verdict = run_case(
+                "planned-cancel",
+                planned_plan,
+                planned_lanes,
+                needs={"changed-linux": {"result": "cancelled"}},
+            )
+            self.assertEqual(rc, 30)
+            self.assertIn("gate:job-changed-linux", [c["id"] for c in verdict["checks"]])
+
+            rc, verdict = run_case(
+                "planned-missing", planned_plan, planned_lanes, omit="changed-linux-1of1"
+            )
+            self.assertEqual(rc, 30)
+            self.assertIn("gate:missing-changed-linux-1of1", [c["id"] for c in verdict["checks"]])
+
+            rc, verdict = run_case(
+                "no-work",
+                self._plan(),
+                mandatory,
+                needs={"changed-linux": {"result": "skipped"}},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(verdict["class"], "PASS")
+
+            bad_shard = self._plan()
+            bad_shard["linux_shards"] = [
+                {"shard": 1, "total": 1, "lane_id": "", "units": []}
+            ]
+            rc, verdict = run_case("bad-shard", bad_shard, mandatory)
+            self.assertEqual(rc, 20)
+            self.assertIn("gate:plan-shards-invalid", [c["id"] for c in verdict["checks"]])
+
+            unexpected = self._plan(required_lanes=planned_lanes)
+            rc, verdict = run_case("unexpected", unexpected, planned_lanes)
+            self.assertEqual(rc, 20)
+            self.assertIn(
+                "gate:plan-unexpected-changed-linux-1of1",
+                [c["id"] for c in verdict["checks"]],
+            )
+
+            rc, verdict = run_case(
+                "unknown-job", self._plan(), mandatory, needs={"mystery": {"result": "success"}}
+            )
+            self.assertEqual(rc, 20)
+            self.assertIn("gate:needs-json-unknown", [c["id"] for c in verdict["checks"]])
+
+            rc, verdict = run_case(
+                "bad-result",
+                self._plan(),
+                mandatory,
+                needs={"contracts-linux": {"result": 7}},
+            )
+            self.assertEqual(rc, 30)
+            self.assertIn(
+                "gate:needs-json-result-contracts-linux",
+                [c["id"] for c in verdict["checks"]],
+            )
+
+            rc, verdict = run_case(
+                "neutral",
+                self._plan(),
+                mandatory,
+                needs={"contracts-linux": {"result": "neutral"}},
+            )
+            self.assertEqual(rc, 30)
+            self.assertIn("gate:job-contracts-linux", [c["id"] for c in verdict["checks"]])
 
     def test_build_provenance_manifest_attempt_and_run_id_end_to_end(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1225,8 +1531,9 @@ class TestPrGateAggregate(unittest.TestCase):
                     {
                         "schema": "fm-ci-plan.v1",
                         "git": {"head_commit": head, "pr_head_sha": head, "tested_tree": tree, "base_sha": "0" * 40, "merge_base": "0" * 40},
+                        "linux_shards": [],
+                        "macos_shards": [],
                         "required_lanes": lanes,
-                        "changed_shards": {"linux": [], "macos": []},
                     }
                 ),
                 encoding="utf-8",
@@ -2219,6 +2526,19 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
             broken_repo = Path(td)
             (broken_repo / ".github/workflows").mkdir(parents=True)
             wf_txt = (REPO_ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8")
+            for before, after, reason in (
+                ("  pull_request:\n", "  pull_request:\n    branches: [main]\n", "all bases"),
+                (", edited]", "]", "edited"),
+                ("    if: always()\n    steps:", "    if: always() && false\n    steps:", "unconditional"),
+            ):
+                with self.subTest(reason=reason):
+                    (broken_repo / ".github/workflows/pr-gate.yml").write_text(
+                        wf_txt.replace(before, after), encoding="utf-8"
+                    )
+                    output = io.StringIO()
+                    with contextlib.redirect_stderr(output), contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+                        cc4_mod.check_workflow_yaml_if_present(broken_repo)
+                    self.assertIn(reason, output.getvalue())
             broken_txt, count = re.subn(r"\n  merge_group:\n    types: \[checks_requested\]", "", wf_txt, count=1)
             self.assertEqual(count, 1)
             (broken_repo / ".github/workflows/pr-gate.yml").write_text(broken_txt, encoding="utf-8")
@@ -2241,6 +2561,17 @@ class TestMergeGroupCumulativeAndSharding(unittest.TestCase):
         self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
         with tempfile.TemporaryDirectory() as td:
             broken_wf = Path(td) / "pr-gate-broken.yml"
+            for before, after, reason in (
+                ("  pull_request:\n", "  pull_request:\n    branches: [main]\n", "all bases"),
+                (", edited]", "]", "edited"),
+            ):
+                broken_wf.write_text(wf_yml.read_text(encoding="utf-8").replace(before, after), encoding="utf-8")
+                bad = subprocess.run(
+                    ["bash", str(wf_sh), "test_pr_gate_workflow_contracts"], cwd=str(REPO_ROOT),
+                    env={**os.environ, "FM_PR_GATE_WORKFLOW": str(broken_wf)}, capture_output=True, text=True,
+                )
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertIn(reason, bad.stdout + bad.stderr)
             broken_txt, count = re.subn(
                 r"\n  merge_group:\n    types: \[checks_requested\]",
                 "",

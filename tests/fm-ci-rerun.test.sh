@@ -291,7 +291,7 @@ test_ci_outage_attempt1_reruns_once_and_attempt2_stops() {
   rerun_line=$(cat "$w/rerun.log")
   [ "$rerun_line" = "run rerun 2005 --failed --repo example/firstmate" ] || fail "unexpected rerun command: $rerun_line"
   gh_log=$(cat "$w/gh.log")
-  assert_contains "$gh_log" "run download 2005 -n fm-gate-verdict-final" "live attempt 1 did not download fm-gate-verdict-final"
+  assert_contains "$gh_log" "run download 2005 -n fm-gate-verdict-final-a1 " "wrong attempt 1 artifact"
   assert_contains "$gh_log" "api repos/example/firstmate/actions/runs/2005" "live attempt 1 did not query run metadata via gh api"
 
   # F5: Live attempt 2 on the same revision (gh api returns run_attempt=2) stops with cap-reached and 0 additional reruns.
@@ -301,6 +301,7 @@ test_ci_outage_attempt1_reruns_once_and_attempt2_stops() {
     python3 "$RERUN_BIN" --run-id 2005 --json 2>&1) || rc=$?
   [ "$rc" -eq 30 ] || fail "attempt 2 CI_OUTAGE exited $rc, expected 30: $out"
   assert_contains "$out" '"action": "cap-reached"' "attempt 2 CI_OUTAGE did not report cap-reached"
+  assert_contains "$(cat "$w/gh.log")" "run download 2005 -n fm-gate-verdict-final-a2 " "wrong attempt 2 artifact"
   rerun_calls=$(count_lines "$w/rerun.log")
   [ "$rerun_calls" -eq 1 ] || fail "attempt 2 CI_OUTAGE increased total reruns to $rerun_calls, expected 1 total"
   pass "CI_OUTAGE (exit 30) live 2-attempt sequence reruns once on attempt 1 and stops with cap-reached on attempt 2 (F5)"

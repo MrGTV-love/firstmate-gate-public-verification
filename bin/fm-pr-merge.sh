@@ -300,6 +300,13 @@ PR_PATH=$FM_PR_PATH
 PR_OWNER=$FM_PR_OWNER
 PR_REPO=$FM_PR_REPO
 PR_NUMBER=$FM_PR_NUMBER
+# The fork's mandatory project CI is independent of what a particular
+# destination reports as required. Never use a task copy to enforce it.
+project_gate=false
+if [ "$PROVIDER" = github ] && [ "$(printf '%s' "$PR_OWNER/$PR_REPO" | LC_ALL=C tr '[:upper:]' '[:lower:]')" = mrgtv-love/firstmate ]; then
+  project_gate=true
+  export GH_HOST=github.com
+fi
 # glab resolves the instance from the project URL passed to -R, so the host is
 # rebuilt from the parsed identity rather than read from any ambient default.
 PROJECT_URL="https://$FM_PR_HOST/$FM_PR_PATH"
@@ -501,6 +508,19 @@ reject_protected_forge_args() {
 reject_repo_overrides "$@" || exit 1
 reject_head_overrides "$@" || exit 1
 reject_protected_forge_args "$@" || exit 1
+if [ "$project_gate" = true ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      --admin|--admin=*|--auto|--auto=*)
+        echo "error: PR Gate requires a non-bypassing, immediate merge or direct queue admission" >&2
+        exit 2 ;;
+    esac
+  done
+  if [ "${ALLOW_RED[0]:-}" = 'PR Gate' ] || [ "${ALLOW_MISSING[0]:-}" = 'PR Gate' ]; then
+    echo "error: mandatory PR Gate evidence cannot be waived" >&2
+    exit 2
+  fi
+fi
 
 FM_PR_GITHUB_AUTO_REQUESTED=false
 if [ "$PROVIDER" = github ] && caller_requested_auto_merge "$@"; then
@@ -2083,6 +2103,14 @@ FIELDS
     return 4
   fi
 
+  if [ "$project_gate" = true ]; then
+    case "$base" in
+      main|integration/?*) ;;
+      *)
+        printf 'error: WORKING_DESTINATION %s at %s targets %s; replay child work if needed and target main or a protected integration branch\n' "$URL" "$live_head" "$base" >&2
+        return 1 ;;
+    esac
+  fi
   draft=$(fm_pr_json_draft_state "$json")
   if ! fm_pr_head_valid "$live_head"; then
     echo "error: could not read the GitHub pull request head commit before merging" >&2
@@ -2358,7 +2386,7 @@ github_read_outcome() {
   local retained='; PR metadata and merge poll remain recorded'
   [ "$TASKLESS" = false ] || retained=''
   if ! command -v gh >/dev/null 2>&1; then
-    if github_read_outcome_with_gh_axi && [ "$FM_PR_GITHUB_MERGED" = true ]; then
+    if [ "$project_gate" != true ] && github_read_outcome_with_gh_axi && [ "$FM_PR_GITHUB_MERGED" = true ]; then
       return 0
     fi
     echo "error: could not read the GitHub pull request outcome after the merge attempt$retained" >&2
@@ -2368,7 +2396,17 @@ github_read_outcome() {
   # pull request as neither merged nor queued is a concrete outcome, not a
   # missing one, so it keeps its own refusal. The gh-axi view cannot observe the
   # merge queue, so it can only turn this into a proved merge or into a refusal.
-  github_read_outcome_with_gh && return 0
+  if github_read_outcome_with_gh; then
+    if [ "$project_gate" = true ] && [ "$FM_PR_GITHUB_BASE" != "$FM_PR_GUARD_BASE" ]; then
+      echo "error: destination changed after submission; inspect the actual landing before recording it" >&2
+      return 1
+    fi
+    return 0
+  fi
+  if [ "$project_gate" = true ]; then
+    echo "error: could not verify the destination after submission; inspect the pull request" >&2
+    return 1
+  fi
   if github_read_outcome_with_gh_axi && [ "$FM_PR_GITHUB_MERGED" = true ]; then
     return 0
   fi
@@ -2981,6 +3019,10 @@ case "$PROVIDER" in
     fi
     record_attended_override "$@"
     [ "$TASKLESS" = false ] || refuse_taskless_bound_pr
+    if [ "$project_gate" = true ]; then
+      python3 "$SCRIPT_DIR/fm_pr_gate.py" --policy-dir "$FM_HOME/config" \
+        "$PR_NUMBER" "$FM_PR_MERGE_HEAD" "$FM_PR_GUARD_BASE" || exit 1
+    fi
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?
